@@ -4366,6 +4366,14 @@
         // Permanently removes a player's account (item #1). The `players` row
         // (rating/match history) is deliberately left untouched so past match
         // history and opponents' win/loss records stay intact.
+        //
+        // The actual deletion (both the `users` row AND the matching
+        // Supabase Auth account) now happens server-side in the admin-actions
+        // Edge Function - see the comment on its "deleteAccount" action for
+        // why. Deleting only the `users` row (as this used to do) left the
+        // real Auth account behind forever, so Supabase Auth kept rejecting
+        // that email as "already registered" on any later sign-up attempt
+        // even though the person was gone from the Users table.
         async function deleteUserAccount(username) {
             const { data: rows, error: fetchErr } = await supabaseClient.from('users').select('*').eq('username', username).limit(1);
             if (fetchErr) throw new Error(fetchErr.message);
@@ -4373,8 +4381,7 @@
             if (!user) throw new Error('Player not found.');
             if (user.role === 'Admin') throw new Error("Admin accounts can't be removed from here.");
 
-            const { error: deleteErr } = await supabaseClient.from('users').delete().eq('username', username);
-            if (deleteErr) throw new Error(deleteErr.message);
+            await callEdgeFunction('admin-actions', { action: 'deleteAccount', username: username });
 
             if (user.email && user.email.indexOf('@') !== -1) {
                 await sendEmail('account_removed', {
@@ -5897,7 +5904,13 @@
                 }
             } else if (action === 'Delete') {
                 const { data: userToDecline } = await supabaseClient.from('users').select('*').eq('username', username).single();
-                await supabaseClient.from('users').delete().eq('username', username);
+                // Goes through admin-actions (not a plain `.delete()` here) so the
+                // real Supabase Auth account registerUser()'s signUp() created for
+                // this application gets deleted too - otherwise this email is stuck
+                // "already registered" forever even though the applicant is gone
+                // from the Users table. See the "deleteAccount" action comment in
+                // supabase/functions/admin-actions/index.ts.
+                await callEdgeFunction('admin-actions', { action: 'deleteAccount', username: username });
                 if (userToDecline && userToDecline.email) {
                     sendEmail('account_declined', {
                         firstName: userToDecline.first_name,
@@ -5921,10 +5934,14 @@
             const playerName = payload.playerName;
             await supabaseClient.from('players').delete().eq('name', playerName);
 
-            const { data: users, error } = await supabaseClient.from('users').select('id, first_name, surname');
+            const { data: users, error } = await supabaseClient.from('users').select('id, username, first_name, surname');
             if (error) throw new Error(error.message);
             const userToDelete = (users || []).find(u => normalizeName(`${u.first_name} ${u.surname}`) === normalizeName(playerName));
-            if (userToDelete) await supabaseClient.from('users').delete().eq('id', userToDelete.id);
+            // Goes through admin-actions (not a plain `.delete()` here) so their
+            // real Supabase Auth account gets deleted too, not just the `users`
+            // row - see the "deleteAccount" action comment in
+            // supabase/functions/admin-actions/index.ts for why that matters.
+            if (userToDelete) await callEdgeFunction('admin-actions', { action: 'deleteAccount', username: userToDelete.username });
 
             return refreshAllData();
         }

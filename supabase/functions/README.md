@@ -86,6 +86,7 @@ supabase functions deploy cancel-event-signup
 supabase functions deploy cancel-event
 supabase functions deploy admin-actions
 supabase functions deploy migrate-users-to-auth --no-verify-jwt
+supabase functions deploy cleanup-orphaned-auth-accounts --no-verify-jwt
 ```
 
 (`send-email` already existed - redeploy it because this change added a new
@@ -238,6 +239,47 @@ then pay that fake amount instead of the real one - the migration makes the
 database itself verify an order's price against the live catalog at the
 moment it's created, and locks the order against further edits by anyone
 but an admin afterwards.
+
+## Fix: a previously-removed member can't re-register ("email already in use")
+
+If someone was removed via Admin -> Manage Players -> **Delete Account**
+(or had a registration declined) before this fix, they'll be stuck in limbo:
+gone from the `users` table, but sign-up still fails with "already
+registered". That's because the old "Delete Account"/decline flow only
+deleted
+the `users` row - it never deleted their real Supabase Auth account
+(`auth.users`), which is what actually owns the email uniqueness check, and
+deleting an Auth account needs the service_role key, which the browser never
+had. "Delete Account" now goes through the `admin-actions` Edge Function
+(the new `deleteAccount` action), which deletes both - so this won't happen
+again for anyone removed from now on, once you redeploy `admin-actions`
+(see step 4 above).
+
+To unblock anyone already stuck in this state from before the fix, run the
+one-off `cleanup-orphaned-auth-accounts` function (deployed above). Dry run
+first:
+
+```bash
+curl -X POST 'https://<your-project-ref>.supabase.co/functions/v1/cleanup-orphaned-auth-accounts' \
+  -H 'Content-Type: application/json' \
+  -H 'x-migration-secret: <MIGRATION_ADMIN_SECRET from step 3>' \
+  -d '{"dryRun": true}'
+```
+
+That lists every orphaned Auth account (an Auth account with no matching
+`users` row) without changing anything. To free up just one specific
+person's email (recommended the first time - this is irreversible):
+
+```bash
+curl -X POST 'https://<your-project-ref>.supabase.co/functions/v1/cleanup-orphaned-auth-accounts' \
+  -H 'Content-Type: application/json' \
+  -H 'x-migration-secret: <MIGRATION_ADMIN_SECRET from step 3>' \
+  -d '{"emails": ["her@example.com"], "dryRun": false}'
+```
+
+Or omit `emails` (with `dryRun: false`) to clear every orphan found at once.
+Once that runs, she can sign up again with the same email as a brand-new
+account.
 
 ## What's intentionally *not* covered by this migration
 
