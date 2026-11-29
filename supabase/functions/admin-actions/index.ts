@@ -29,6 +29,22 @@
 //   { action: "markOrderPaid", orderId }
 //     - admin override for a merchandise order paid outside the wallet (e.g.
 //       cash handed over in person) - marks it Paid without touching balance.
+//   { action: "deleteAccount", username }
+//     - Permanently removes a player's login (item #1). Moved here (rather
+//       than the browser deleting the `users` row directly, which is all it
+//       used to do) because a `users` row has no FK/trigger that cleans up
+//       the matching `auth.users` row when it's deleted - only the other way
+//       round (auth_user_id is `on delete set null`, see
+//       wallet_stripe_auth_migration.sql). Deleting only the `users` row
+//       left the real Supabase Auth account behind forever, so Supabase
+//       Auth kept rejecting that email as "already registered" on any later
+//       sign-up attempt even though the person had vanished from the Users
+//       table - admins have no visibility into `auth.users` from the admin
+//       screen, so this looked unfixable from the UI. Deleting the Auth
+//       account requires the service_role key, hence this has to live here.
+//       The `players` row (rating/match history) is deliberately left
+//       untouched so past match history and opponents' win/loss records
+//       stay intact.
 //
 // Required secrets: SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY (auto-injected)
 // Deploy: `supabase functions deploy admin-actions`
@@ -213,6 +229,35 @@ serve(async (req) => {
       const { error } = await supabase.from("merchandise_orders").update({ payment_status: "Paid" }).eq("id", orderId);
       if (error) throw new Error(error.message);
       return jsonResponse({ success: true });
+    }
+
+    if (body.action === "deleteAccount") {
+      const username = body.username;
+      if (!username) return jsonResponse({ error: "Missing username." }, 400);
+      const { data: userRow, error: fetchErr } = await supabase
+        .from("users").select("id, role, email, first_name, auth_user_id")
+        .eq("username", username).maybeSingle();
+      if (fetchErr) throw new Error(fetchErr.message);
+      if (!userRow) return jsonResponse({ error: "Player not found." }, 404);
+      if (userRow.role === "Admin") return jsonResponse({ error: "Admin accounts can't be removed from here." }, 400);
+
+      // Delete the real Supabase Auth account *before* the `users` row, so
+      // that a failure here (rather than a network blip after the fact)
+      // still leaves a `users` row an admin can see and retry on. "Not
+      // found" just means it's already gone (e.g. this is a retry after a
+      // partial failure, or someone was migrated to Auth more than once) -
+      // anything else is a real problem worth stopping for.
+      if (userRow.auth_user_id) {
+        const { error: authDeleteErr } = await supabase.auth.admin.deleteUser(userRow.auth_user_id);
+        if (authDeleteErr && !/not.?found/i.test(authDeleteErr.message)) {
+          throw new Error(`Could not delete the login account: ${authDeleteErr.message}`);
+        }
+      }
+
+      const { error: deleteErr } = await supabase.from("users").delete().eq("id", userRow.id);
+      if (deleteErr) throw new Error(deleteErr.message);
+
+      return jsonResponse({ success: true, email: userRow.email, firstName: userRow.first_name });
     }
 
     return jsonResponse({ error: "Unsupported action." }, 400);
