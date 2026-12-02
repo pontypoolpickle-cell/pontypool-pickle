@@ -45,6 +45,31 @@
 //       The `players` row (rating/match history) is deliberately left
 //       untouched so past match history and opponents' win/loss records
 //       stay intact.
+//   { action: "forceResetLogin", username, newPassword }
+//     - Last-resort fix for a player whose Supabase Auth login is stuck even
+//       though their `users` row looks completely normal (Approved, correct
+//       email, shows up fine in Authentication > Users) - most commonly a
+//       re-registration that silently reused a pre-existing (often
+//       previously-orphaned) Auth account. Supabase Auth's signUp() refuses
+//       to update an existing account's password for security reasons
+//       (anti-account-takeover) in BOTH of these cases: the already-
+//       registered-and-confirmed case (the "fake success" obfuscated
+//       response - see registerUser()'s identities.length === 0 check) *and*
+//       the already-registered-but-never-confirmed case, which looks
+//       identical to a brand-new signup client-side (no error, a normal-
+//       looking populated `identities` array) and so isn't currently
+//       detectable from the browser at all - see
+//       https://github.com/supabase/auth/blob/master/internal/api/signup.go.
+//       Either way, the account that's left behind has some *other*,
+//       forgotten password on it, and the player's own "Forgot password"
+//       flow (resetPasswordForEmail + verifyOtp) depends on that recovery
+//       email actually working end-to-end - this bypasses all of that by
+//       directly calling the Admin API to set a known password AND force-
+//       confirm the email in one step, which is the one thing a plain
+//       logged-in admin session can never do from the browser (needs the
+//       service_role key). Give the admin-chosen newPassword to the player
+//       directly (e.g. read it out / message it to them) and have them
+//       change it after logging in.
 //
 // Required secrets: SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY (auto-injected)
 // Deploy: `supabase functions deploy admin-actions`
@@ -258,6 +283,33 @@ serve(async (req) => {
       if (deleteErr) throw new Error(deleteErr.message);
 
       return jsonResponse({ success: true, email: userRow.email, firstName: userRow.first_name });
+    }
+
+    if (body.action === "forceResetLogin") {
+      const username = body.username;
+      const newPassword = String(body.newPassword || "");
+      if (!username) return jsonResponse({ error: "Missing username." }, 400);
+      if (newPassword.length < 6) return jsonResponse({ error: "Password must be at least 6 characters." }, 400);
+
+      const { data: userRow, error: fetchErr } = await supabase
+        .from("users").select("id, auth_user_id, email")
+        .eq("username", username).maybeSingle();
+      if (fetchErr) throw new Error(fetchErr.message);
+      if (!userRow) return jsonResponse({ error: "Player not found." }, 404);
+      if (!userRow.auth_user_id) {
+        return jsonResponse({ error: "This player has no login account at all (auth_user_id is empty) - ask them to sign up again from scratch instead." }, 400);
+      }
+
+      // email_confirm: true covers the "re-signed-up on a never-confirmed
+      // account" case (see the header comment above) - harmless to set on an
+      // already-confirmed account too.
+      const { error: updateErr } = await supabase.auth.admin.updateUserById(userRow.auth_user_id, {
+        password: newPassword,
+        email_confirm: true
+      });
+      if (updateErr) throw new Error(updateErr.message);
+
+      return jsonResponse({ success: true, email: userRow.email });
     }
 
     return jsonResponse({ error: "Unsupported action." }, 400);
