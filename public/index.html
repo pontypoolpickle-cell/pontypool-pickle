@@ -4392,6 +4392,18 @@
             return user;
         }
 
+        // Last-resort fix for a player who's stuck unable to log in despite
+        // looking completely normal (Approved, correct email, visible in
+        // Authentication > Users) - see the "forceResetLogin" comment in
+        // supabase/functions/admin-actions/index.ts for exactly why this can
+        // happen (most commonly a re-registration silently reusing a
+        // pre-existing, often previously-orphaned, Auth account whose real
+        // password was never updated). Give the returned password to the
+        // player directly and have them change it once they're in.
+        async function forceResetMemberLogin(username, newPassword) {
+            return await callEdgeFunction('admin-actions', { action: 'forceResetLogin', username: username, newPassword: newPassword });
+        }
+
         // Item #12: best-effort finance ledger insert - deliberately never throws,
         // so a missing/not-yet-migrated finance_transactions table (or any other
         // finance-side hiccup) can never block the real action (a payment being
@@ -8106,6 +8118,44 @@
                 })
                 .catch(err => triggerError(err.message))
                 .finally(() => { btn.disabled = false; btn.innerText = "Permanently Remove"; });
+        }
+
+        // Generates a short, readable-enough temporary password (not meant to be
+        // kept - the player is told to change it after logging in) so the admin
+        // isn't forced to invent one on the spot. Avoids visually-ambiguous
+        // characters (0/O, 1/l/I) since this often gets read aloud or texted.
+        function generateTempPassword() {
+            const chars = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+            let out = '';
+            for (let i = 0; i < 10; i++) out += chars[Math.floor(Math.random() * chars.length)];
+            return out;
+        }
+
+        function confirmForceResetLogin() {
+            if (!currentAdminPlayerProfile) return;
+            document.getElementById('forceResetLoginName').innerText = currentAdminPlayerProfile.name;
+            document.getElementById('forceResetLoginPassword').value = generateTempPassword();
+            openModal('forceResetLoginModal');
+        }
+
+        function executeForceResetLogin() {
+            if (!currentAdminPlayerProfile) return;
+            const newPassword = document.getElementById('forceResetLoginPassword').value.trim();
+            if (newPassword.length < 6) return triggerError("Password must be at least 6 characters.");
+
+            const btn = document.getElementById('forceResetLoginFinalBtn');
+            btn.disabled = true; btn.innerText = "Fixing...";
+
+            forceResetMemberLogin(currentAdminPlayerProfile.username, newPassword)
+                .then(() => {
+                    closeModal('forceResetLoginModal');
+                    triggerSuccess(
+                        "Login Fixed",
+                        `Give "${currentAdminPlayerProfile.name}" this temporary password directly: ${newPassword} - they can log in with it right away. There's no in-app "change password" option, so if they'd rather pick their own, tell them to use "Forgot password" on the login screen once they're confirmed this works.`
+                    );
+                })
+                .catch(err => triggerError(err.message))
+                .finally(() => { btn.disabled = false; btn.innerText = "Set This Password"; });
         }
 
         function openManageVenuesModal() {
@@ -13919,6 +13969,13 @@
                     </div>
                     <p class="text-[10px] text-gray-400 font-bold mt-2">New approvals get the next number automatically - use this to backfill a historical member's correct number (e.g. enter 1 for PPC-0001).</p>
                 </div>
+                <div class="bg-amber-50 rounded-xl p-4 border border-amber-100">
+                    <p class="text-[9px] font-bold text-amber-500 uppercase mb-2">🔑 Can't log in?</p>
+                    <p class="text-[10px] text-gray-500 font-bold mb-3">For a player who looks completely fine here (Approved, correct email) but keeps getting "Invalid username or password" and "Forgot password" hasn't fixed it - usually a re-registration that silently landed on an old Auth account whose real password never got updated. This directly sets a known password on their actual login account, bypassing the broken reset-email step.</p>
+                    <button onclick="confirmForceResetLogin()" class="w-full bg-white text-amber-600 border-2 border-amber-500 py-2.5 rounded-xl font-black uppercase text-xs tracking-widest hover:bg-amber-500 hover:text-white transition">
+                        Fix Login / Set New Password
+                    </button>
+                </div>
                 <button onclick="confirmDeletePlayer()" class="w-full flex items-center justify-center gap-2 bg-white text-rose-600 border-2 border-rose-600 py-3 rounded-xl font-black uppercase text-xs tracking-widest hover:bg-rose-600 hover:text-white transition">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                     Delete Account
@@ -13968,6 +14025,31 @@
                         Reset Rating
                     </button>
                     <button onclick="closeModal('resetPlayerRatingModal')" class="w-full py-2 font-bold uppercase text-gray-400 hover:text-black transition">
+                        Cancel
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <!-- FORCE RESET LOGIN MODAL -->
+    <div id="forceResetLoginModal" class="fixed inset-0 bg-black bg-opacity-80 flex items-center justify-center hidden p-4" style="z-index: 790 !important;">
+        <div class="bg-white rounded-xl shadow-2xl max-w-sm w-full overflow-hidden border-t-8 border-amber-500">
+            <div class="p-8 text-center">
+                <div class="w-16 h-16 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto mb-4">
+                    <svg class="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"></path>
+                    </svg>
+                </div>
+                <h3 class="text-xl font-black uppercase italic mb-1">Fix Login?</h3>
+                <p id="forceResetLoginName" class="text-xl font-black text-amber-600 uppercase mb-4"></p>
+                <p class="text-gray-600 mb-4 text-sm font-bold">This sets their real Supabase Auth password directly to the value below and force-confirms their email - no reset email involved. You'll need to tell them this password yourself.</p>
+                <input type="text" id="forceResetLoginPassword" class="input-field border-2 w-full text-center font-mono font-black mb-6" placeholder="Temporary password">
+                <div class="flex flex-col gap-3">
+                    <button onclick="executeForceResetLogin()" id="forceResetLoginFinalBtn"
+                            class="w-full bg-amber-500 text-white py-4 rounded font-black uppercase tracking-widest shadow-lg hover:bg-amber-600 transition">
+                        Set This Password
+                    </button>
+                    <button onclick="closeModal('forceResetLoginModal')" class="w-full py-2 font-bold uppercase text-gray-400 hover:text-black transition">
                         Cancel
                     </button>
                 </div>
