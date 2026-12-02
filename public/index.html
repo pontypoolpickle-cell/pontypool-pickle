@@ -5757,6 +5757,25 @@
             if (authErr) throw new Error(authErr.message);
             if (!authData || !authData.user) throw new Error('Could not create your login - please try again.');
 
+            // Supabase Auth deliberately does NOT error here when `email` already
+            // belongs to a confirmed account - to stop sign-up being used to probe
+            // which emails are registered, it instead returns a 200 with that
+            // existing account's real id and an empty `identities` array, and
+            // crucially never updates that account's password to the one just
+            // typed here. Without this check we'd sail on to insert a brand-new
+            // `users` row pointing `auth_user_id` at that pre-existing account (its
+            // unique constraint allows this whenever the old account is orphaned -
+            // e.g. left behind by a pre-fix admin deletion, see
+            // supabase/functions/cleanup-orphaned-auth-accounts/index.ts) - so the
+            // applicant ends up with a Pending profile whose real Supabase Auth
+            // password is still whatever it was before, not what they just chose,
+            // and "Invalid username or password" on every later login/reset attempt
+            // looks identical to this being a Pending-approval issue. Catch it here
+            // instead and point them at login/"Forgot password" directly.
+            if (!authData.user.identities || authData.user.identities.length === 0) {
+                throw new Error('An account already exists for this email. Please log in, or use "Forgot password" if you don\'t remember your password.');
+            }
+
             const { error } = await supabaseClient.from('users').insert({
                 username: username,
                 auth_user_id: authData.user.id,
@@ -5806,11 +5825,22 @@
             // Usernames are still how members identify themselves on this site, but
             // Supabase Auth signs in by email - look up the email on file for this
             // username, then hand off the actual password check to Supabase Auth.
+            //
+            // Deliberately NOT filtering by status here (this used to be
+            // .eq('status', 'Approved')) - a brand-new registration sits as
+            // 'Pending' until an admin approves it, and with the status filter in
+            // the query, a Pending account looked *exactly* like a wrong username
+            // or password: same "Invalid username or password" every single time,
+            // no matter how many times the real applicant reset their password.
+            // That's genuinely indistinguishable from a real login bug from the
+            // outside, so support ends up chasing a password/auth problem that
+            // doesn't exist. We still need the password check to happen first and
+            // unconditionally, though, so that simply guessing a valid username
+            // can't be used to discover whether it's Pending/exists at all.
             const { data, error } = await supabaseClient
                 .from('users')
                 .select('*')
                 .ilike('username', escapeIlikeValue(username))
-                .eq('status', 'Approved')
                 .limit(1);
             if (error) throw new Error(error.message);
             if (!data || data.length === 0) throw new Error('Invalid username or password.');
@@ -5820,6 +5850,14 @@
 
             const { error: authErr } = await supabaseClient.auth.signInWithPassword({ email: user.email, password: password });
             if (authErr) throw new Error('Invalid username or password.');
+
+            // Only now that the password has actually checked out against Supabase
+            // Auth is it safe to explain *why* a correct login still can't proceed -
+            // doing this before the password check would let anyone learn a
+            // username is Pending just by guessing it with any password.
+            if (user.status !== 'Approved') {
+                throw new Error("Your registration is still awaiting admin approval - you'll get an email as soon as that happens, then you can log in.");
+            }
 
             // Client-side safety net: auto-expire a lapsed membership as soon as the member
             // logs in. The authoritative check lives in the scheduled Supabase Edge Function.
