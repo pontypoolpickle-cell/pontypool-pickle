@@ -262,6 +262,25 @@
 		</div>
 	</div>
 
+	<!-- STICKY PAYMENT PENDING BANNER (Mobile only) - shown whenever the
+	     logged-in member has at least one event signup sitting in a "Pending
+	     Payment" hold, so they're reminded to pay (and don't lose the spot)
+	     no matter which page/tab they're on, not just when they happen to
+	     revisit that specific event. See updatePaymentPendingBanner(). -->
+	<div id="stickyPaymentPendingBar" class="md:hidden sticky top-[72px] z-40" style="display: none; background: linear-gradient(135deg, #f97316 0%, #000000 100%); border-bottom: 2px solid #f97316;">
+		<div class="flex items-center justify-between gap-3 px-4 py-2.5 max-w-md mx-auto">
+			<div class="flex items-center gap-2.5">
+				<div class="w-7 h-7 bg-white bg-opacity-20 rounded-full flex items-center justify-center flex-shrink-0">
+					<span class="text-sm">⏳</span>
+				</div>
+				<p id="stickyPaymentPendingText" class="text-white font-black uppercase text-[10px] tracking-widest leading-tight">Event payment pending</p>
+			</div>
+			<button onclick="showTab('events-page')" class="flex-shrink-0 bg-white text-black px-4 py-1.5 rounded-full font-black uppercase text-[10px] tracking-widest hover:bg-orange-100 transition shadow-lg">
+				Pay Now
+			</button>
+		</div>
+	</div>
+
     <main class="container mx-auto p-4 pb-24 md:p-8 md:pb-12">
         <div id="loading" class="p-24 text-center">
             <div class="loader ease-linear rounded-full border-4 border-t-4 border-gray-200 h-12 w-12 mx-auto mb-4"></div>
@@ -7150,7 +7169,12 @@
             if (!data) return;
             globalData = data;
             document.getElementById('loading').classList.add('hidden');
-            
+
+            // Keeps the sticky "payment pending" reminder in sync on every data
+            // refresh, not just on login/logout - it has to live outside the tab
+            // switch below since it's shown no matter which tab is open.
+            updatePaymentPendingBanner();
+
             // 1. Show the current tab (re-applying visibility/access state only -
             // this isn't a real navigation, so don't scroll the page around)
             showTab(currentTabId, { scroll: false });
@@ -12862,6 +12886,40 @@
             supabaseClient.auth.signOut().catch(() => {});
         }
 
+        // Finds every "Pending Payment" hold belonging to the logged-in member
+        // (there's normally at most one, but nothing stops someone signing up
+        // for several paid events in a row before paying for any of them).
+        function getPendingPaymentSignups() {
+            if (!currentUser) return [];
+            const fullName = currentUserFullName();
+            return (globalData.signups || []).filter(s => s[1] === fullName && s[5] === 'Pending Payment');
+        }
+
+        // Keeps the sticky "payment pending" reminder (see stickyPaymentPendingBar
+        // in <body>) in sync with globalData.signups - called from render() so it
+        // reflects the latest signup state no matter which tab is open, and from
+        // updateUIForLogin() so it disappears immediately on logout. This is more
+        // time-sensitive than the "become a member" nudge, so it takes priority
+        // over stickyMembershipBar instead of both stacking on top of each other.
+        function updatePaymentPendingBanner() {
+            const bar = document.getElementById('stickyPaymentPendingBar');
+            if (!bar) return;
+            const pending = getPendingPaymentSignups();
+            if (pending.length === 0) {
+                bar.style.display = 'none';
+                return;
+            }
+            const soonestDeadline = pending.map(s => s[7]).filter(Boolean).sort()[0] || null;
+            const textEl = document.getElementById('stickyPaymentPendingText');
+            if (textEl) {
+                const countdownHtml = soonestDeadline ? ` — <span data-payment-countdown="${soonestDeadline}">${formatPaymentCountdown(soonestDeadline)}</span>` : '';
+                textEl.innerHTML = (pending.length > 1 ? `${pending.length} event payments pending` : 'Event payment pending') + countdownHtml;
+            }
+            bar.style.display = 'block';
+            const membershipBar = document.getElementById('stickyMembershipBar');
+            if (membershipBar) membershipBar.style.display = 'none';
+        }
+
         function updateUIForLogin() {
 			// Defensive check: a currentUser missing its name/username is corrupt (this
 			// used to be reachable via a race in refreshCurrentUserMembership — see the
@@ -12919,6 +12977,7 @@
 			renderWalletWidget();
 			updateRatingsAccess();
 			renderEvents();
+			updatePaymentPendingBanner();
 			if (globalData && globalData.standings) refreshAllData();
 		}
 
