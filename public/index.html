@@ -18,6 +18,10 @@
     <meta name="twitter:title" content="Pontypool Pickleball Club">
     <meta name="twitter:description" content="Ladder leagues, social sessions and events for pickleball players of all levels in South Wales.">
     <meta name="twitter:image" content="https://i.postimg.cc/432SB48K/13273.jpg">
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://i.postimg.cc">
     <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@700&family=Inter:wght@400;700;900&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css" rel="stylesheet">
@@ -156,8 +160,6 @@
          tell afterwards which version actually broke something. Bump this
          deliberately (and re-test signup/payment/wallet flows) rather than
          ever going back to an unpinned major-version tag. -->
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0"></script>
-    <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.js"></script>
 </head>
 <body>
 
@@ -315,6 +317,7 @@
                     <div class="flex-shrink-0">
                         <img src="https://i.postimg.cc/RFNkXf5M/Pickleball-Social-Sharing-Logo.webp"
                              alt="UK Pickleball Shop Logo"
+                             loading="lazy" decoding="async"
                              class="h-20 md:h-24 w-auto object-contain">
                     </div>
                     <div class="text-center md:text-left flex-grow">
@@ -339,6 +342,7 @@
                     <div class="flex-shrink-0">
                         <img src="https://i.postimg.cc/L6y4hSYg/JP-Photography.png"
                              alt="JP Photography Logo"
+                             loading="lazy" decoding="async"
                              class="h-20 md:h-24 w-auto object-contain">
                     </div>
                     <div class="text-center md:text-left flex-grow">
@@ -363,6 +367,7 @@
                     <div class="flex-shrink-0">
                         <img src="https://i.postimg.cc/QdhGN4Cq/Fox.png"
                              alt="Fox Pickleball Logo"
+                             loading="lazy" decoding="async"
                              class="h-20 md:h-24 w-auto object-contain">
                     </div>
                     <div class="text-center md:text-left flex-grow">
@@ -666,7 +671,7 @@
         <!-- MEMBERSHIP PAGE -->
         <div id="membership-page" class="tab-content hidden max-w-4xl mx-auto space-y-12 px-4 pb-20">
             <div class="text-center space-y-4">
-                <img src="https://i.postimg.cc/nzpqBz8q/Logo-gold-large.png" alt="Pontypool Pickleball Club Gold Logo" class="h-24 w-24 object-contain mx-auto rounded-full shadow-lg">
+                <img src="https://i.postimg.cc/nzpqBz8q/Logo-gold-large.png" alt="Pontypool Pickleball Club Gold Logo" loading="lazy" decoding="async" class="h-24 w-24 object-contain mx-auto rounded-full shadow-lg">
                 <h2 class="text-5xl md:text-6xl font-black italic uppercase leading-none text-black">
                     Club <span style="color: var(--ponty-gold) !important;">Membership</span>
                 </h2>
@@ -1331,6 +1336,11 @@
 
     </main>
 
+    <!-- Loaded here (rather than in <head>) so the page shell above renders immediately
+         instead of waiting on these two CDN scripts; execution order relative to the
+         inline app script below is unchanged. -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0"></script>
+    <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.js"></script>
     <script>
 	function formatEventDate(dateStr) {
 		if (!dateStr) return '';
