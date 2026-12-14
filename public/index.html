@@ -262,20 +262,24 @@
 		</div>
 	</div>
 
-	<!-- STICKY PAYMENT PENDING BANNER (Mobile only) - shown whenever the
+	<!-- STICKY PAYMENT PENDING BANNER (mobile AND desktop) - shown whenever the
 	     logged-in member has at least one event signup sitting in a "Pending
 	     Payment" hold, so they're reminded to pay (and don't lose the spot)
 	     no matter which page/tab they're on, not just when they happen to
-	     revisit that specific event. See updatePaymentPendingBanner(). -->
-	<div id="stickyPaymentPendingBar" class="md:hidden sticky top-[72px] z-40" style="display: none; background: linear-gradient(135deg, #f97316 0%, #000000 100%); border-bottom: 2px solid #f97316;">
-		<div class="flex items-center justify-between gap-3 px-4 py-2.5 max-w-md mx-auto">
+	     revisit that specific event. Its "top" is set in JS (not a fixed
+	     Tailwind class like the mobile-only bars above) because the header's
+	     own height isn't constant on desktop - the nav links wrap onto a
+	     second line at narrower desktop widths. See
+	     positionPaymentPendingBanner()/updatePaymentPendingBanner(). -->
+	<div id="stickyPaymentPendingBar" class="sticky z-40" style="display: none; top: 72px; background: linear-gradient(135deg, #f97316 0%, #000000 100%); border-bottom: 2px solid #f97316;">
+		<div class="container mx-auto flex items-center justify-between gap-3 px-4 py-2.5 md:px-8">
 			<div class="flex items-center gap-2.5">
 				<div class="w-7 h-7 bg-white bg-opacity-20 rounded-full flex items-center justify-center flex-shrink-0">
 					<span class="text-sm">⏳</span>
 				</div>
-				<p id="stickyPaymentPendingText" class="text-white font-black uppercase text-[10px] tracking-widest leading-tight">Event payment pending</p>
+				<p id="stickyPaymentPendingText" class="text-white font-black uppercase text-[10px] md:text-xs tracking-widest leading-tight">Event payment pending</p>
 			</div>
-			<button onclick="showTab('events-page')" class="flex-shrink-0 bg-white text-black px-4 py-1.5 rounded-full font-black uppercase text-[10px] tracking-widest hover:bg-orange-100 transition shadow-lg">
+			<button onclick="showTab('events-page')" class="flex-shrink-0 bg-white text-black px-4 py-1.5 rounded-full font-black uppercase text-[10px] md:text-xs tracking-widest hover:bg-orange-100 transition shadow-lg">
 				Pay Now
 			</button>
 		</div>
@@ -12895,6 +12899,19 @@
             return (globalData.signups || []).filter(s => s[1] === fullName && s[5] === 'Pending Payment');
         }
 
+        // The payment-pending banner shows on desktop too (unlike the mobile-only
+        // login/membership bars above it), and the header's height on desktop
+        // isn't constant - the nav links wrap onto a second line at narrower
+        // desktop widths. Keep the banner's "top" glued to the header's actual
+        // rendered height instead of a fixed guess. Wired up to a ResizeObserver
+        // on <nav> below so it stays correct across resizes/orientation changes.
+        function positionPaymentPendingBanner() {
+            const bar = document.getElementById('stickyPaymentPendingBar');
+            const nav = document.querySelector('nav');
+            if (!bar || !nav) return;
+            bar.style.top = nav.getBoundingClientRect().height + 'px';
+        }
+
         // Keeps the sticky "payment pending" reminder (see stickyPaymentPendingBar
         // in <body>) in sync with globalData.signups - called from render() so it
         // reflects the latest signup state no matter which tab is open, and from
@@ -12915,6 +12932,7 @@
                 const countdownHtml = soonestDeadline ? ` — <span data-payment-countdown="${soonestDeadline}">${formatPaymentCountdown(soonestDeadline)}</span>` : '';
                 textEl.innerHTML = (pending.length > 1 ? `${pending.length} event payments pending` : 'Event payment pending') + countdownHtml;
             }
+            positionPaymentPendingBanner();
             bar.style.display = 'block';
             const membershipBar = document.getElementById('stickyMembershipBar');
             if (membershipBar) membershipBar.style.display = 'none';
@@ -13730,6 +13748,16 @@
 
         window.onload = async () => {
             initDatePickers();
+
+            // Re-glue the payment-pending banner to the header's bottom edge
+            // whenever the header's own height changes (window resize, orientation
+            // change, or the desktop nav links wrapping onto a second/third line).
+            const navEl = document.querySelector('nav');
+            if (navEl && typeof ResizeObserver !== 'undefined') {
+                new ResizeObserver(positionPaymentPendingBanner).observe(navEl);
+            } else {
+                window.addEventListener('resize', positionPaymentPendingBanner);
+            }
 
             // Fire-and-forget: don't block the initial render on this — until it
             // resolves, serverNow() simply falls back to the device clock (today's
