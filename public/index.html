@@ -5505,6 +5505,49 @@
             return (globalData.signups || []).find(s => s[0] === eventId && s[1] === fullName) || null;
         }
 
+        // Mirrors the refund-eligibility rule in cancel-event-signup/index.ts
+        // exactly (REFUND_CUTOFF_HOURS = 24h before the event starts), so the
+        // cancel confirmation popup can tell a member up front whether they'll
+        // actually get their money back - previously it said nothing about
+        // money at all, so someone cancelling a paid signup within 24 hours of
+        // the event only found out they weren't getting a refund *after*
+        // confirming the cancellation. This is purely informational (the real
+        // decision is always made server-side), so a mismatch here (e.g. a
+        // stale local clock) only affects what's displayed, never what's paid.
+        const REFUND_CUTOFF_HOURS = 24;
+
+        function getCancelRefundInfo(eventId) {
+            const event = (globalData.events || []).find(e => e[0] === eventId);
+            const mySignup = getMySignupForEvent(eventId);
+            if (!event || !mySignup) return null;
+            if (mySignup[6] !== 'Paid') return { isPaid: false, eligible: false, amount: 0 };
+
+            const eventStart = getEventStartDateTime(event);
+            const cutoff = eventStart ? new Date(eventStart.getTime() - REFUND_CUTOFF_HOURS * 3600000) : null;
+            const eligible = !!cutoff && serverNow() < cutoff;
+            const isMemberRate = mySignup[3] === 'Member' || mySignup[3] === 'Admin';
+            const amount = Number((isMemberRate ? event[11] : event[12]) || 0);
+            return { isPaid: true, eligible, amount };
+        }
+
+        function renderCancelRefundNotice(eventId) {
+            const el = document.getElementById('cancelRefundNotice');
+            if (!el) return;
+            const info = getCancelRefundInfo(eventId);
+            if (!info || !info.isPaid || info.amount <= 0) {
+                el.innerHTML = '';
+                return;
+            }
+            // "rose" isn't in this page's compiled Tailwind palette (see the
+            // teal/rose comment near the top of <head> - bg-rose-*/border-rose-*
+            // classes silently do nothing), so the ineligible case is styled
+            // inline instead of with bg-rose-50/border-rose-200/text-rose-700,
+            // which would otherwise render as plain unstyled text here.
+            el.innerHTML = info.eligible
+                ? `<p class="text-xs font-bold text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2">You paid £${info.amount.toFixed(2)} for this - it'll be refunded to your wallet.</p>`
+                : `<p class="text-xs font-bold rounded-lg px-3 py-2" style="color:#be123c; background:#fff1f2; border:1px solid #fecdd3;">This is within 24 hours of the event, so per club policy the £${info.amount.toFixed(2)} you paid will <u>not</u> be refunded.</p>`;
+        }
+
         async function signupForEvent(payload) {
 			await ensureFreshSession();
 			const eventRow = (globalData.events || []).find(e => e[0] === payload.eventId);
@@ -12208,6 +12251,7 @@
         function handleCancelSignupFromCalendar(eventId) {
             closeCalendarEventModal();
             document.getElementById('cancelEventId').value = eventId;
+            renderCancelRefundNotice(eventId);
             openModal('cancelSignupModal');
         }
 
@@ -12237,6 +12281,7 @@
 
         function handleCancelSignup(eventId) {
             document.getElementById('cancelEventId').value = eventId;
+            renderCancelRefundNotice(eventId);
             openModal('cancelSignupModal');
         }
 
@@ -12273,6 +12318,8 @@
             document.getElementById('cancelEventId').value = "";
             document.getElementById('cancelConfirmBtn').disabled = false;
             document.getElementById('cancelConfirmBtn').innerText = "Confirm Cancellation";
+            const notice = document.getElementById('cancelRefundNotice');
+            if (notice) notice.innerHTML = '';
         }
 
         function openPaymentModal(eventId, title, amount) {
@@ -14834,7 +14881,8 @@
                     </svg>
                 </div>
                 <h3 class="text-2xl font-black uppercase italic mb-2">Cancel Registration?</h3>
-                <p class="text-gray-600 mb-6 text-sm font-bold">Are you sure? If the event is full, your spot may be given to someone on the reserve list.</p>
+                <p class="text-gray-600 mb-4 text-sm font-bold">Are you sure? If the event is full, your spot may be given to someone on the reserve list.</p>
+                <div id="cancelRefundNotice" class="mb-4"></div>
                 <input type="hidden" id="cancelEventId">
                 <div class="flex flex-col gap-3">
                     <button onclick="confirmCancelSignup()" id="cancelConfirmBtn"
