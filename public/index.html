@@ -12310,6 +12310,23 @@
                 return;
             }
 
+            const fullName = currentUserFullName();
+            const email = currentUser.email || "";
+            const successMsg = asReserve ? "Added to Reserve List!" : "Registration Successful!";
+
+            // A fresh (non-reserve) signup for a paid event now asks for an
+            // explicit confirmation of the amount before anything is created or
+            // charged - see openConfirmSignupModal() above.
+            if (!asReserve) {
+                const eventRow = (globalData.events || []).find(e => e[0] === eventId);
+                const isFree = eventRow ? (!!eventRow[13] || (!Number(eventRow[11]) && !Number(eventRow[12]))) : false;
+                if (!isFree) {
+                    closeCalendarEventModal();
+                    openConfirmSignupModal({ eventId, name: fullName, email, type: currentUser.role, successMsg, btn: null });
+                    return;
+                }
+            }
+
             const btn = event.target;
             if (btn) {
                 btn.disabled = true;
@@ -12317,20 +12334,9 @@
                 btn.style.opacity = "0.6";
             }
 
-            const fullName = currentUserFullName();
-            const email = currentUser.email || "";
-            const successMsg = asReserve ? "Added to Reserve List!" : "Registration Successful!";
-
             const onSuccess = (res) => {
                 closeCalendarEventModal();
                 render(res);
-                // A fresh (non-reserve) signup for a paid event pays for itself
-                // immediately - single click, no separate "make payment" step.
-                if (!asReserve) {
-                    const eventRow = (globalData.events || []).find(e => e[0] === eventId);
-                    const isFree = eventRow ? (!!eventRow[13] || (!Number(eventRow[11]) && !Number(eventRow[12]))) : false;
-                    if (!isFree) { payForEventSignupNow(eventId, successMsg); return; }
-                }
                 triggerToast(successMsg);
             };
 
@@ -12373,13 +12379,26 @@
                 logoutUser();
                 return;
             }
+            const fullName = currentUserFullName();
+            const email = currentUser.email || "";
+
+            // A fresh (non-reserve) signup for a paid event now asks for an
+            // explicit confirmation of the amount before anything is created or
+            // charged - see openConfirmSignupModal() above.
+            if (!asReserve) {
+                const eventRow = (globalData.events || []).find(e => e[0] === eventId);
+                const isFree = eventRow ? (!!eventRow[13] || (!Number(eventRow[11]) && !Number(eventRow[12]))) : false;
+                if (!isFree) {
+                    openConfirmSignupModal({ eventId, name: fullName, email, type: currentUser.role, successMsg: "Registration Successful!", btn });
+                    return;
+                }
+            }
+
             if (btn) {
                 btn.disabled = true;
                 btn.innerText = "Signing Up...";
                 btn.style.opacity = "0.7";
             }
-            const fullName = currentUserFullName();
-            const email = currentUser.email || "";
             performSignup(eventId, fullName, email, currentUser.role, asReserve, btn);
         }
 
@@ -12415,6 +12434,50 @@
                     btn.disabled = false;
                     btn.innerText = "Confirm Cancellation";
                 });
+        }
+
+        // --- Explicit "confirm the charge" step before a paid event signup ------
+        // Previously, tapping "Sign Up" on a paid event immediately created the
+        // signup AND charged the wallet in one motion - no price was shown, and
+        // there was no way to back out before the money moved. This interposes a
+        // single confirmation step (price shown up front) between the click and
+        // the actual signup+charge; free events and joining the reserve list
+        // (which never charges anything immediately) skip it entirely.
+        let pendingSignupConfirm = null;
+
+        function openConfirmSignupModal(details) {
+            const eventRow = (globalData.events || []).find(e => e[0] === details.eventId);
+            if (!eventRow) return;
+            const isMemberRate = details.type === 'Member' || details.type === 'Admin';
+            const price = Number((isMemberRate ? eventRow[11] : eventRow[12]) || 0).toFixed(2);
+            pendingSignupConfirm = details;
+            if (details.btn) { details.btn.disabled = true; }
+            document.getElementById('confirmSignupEventTitle').innerText = eventRow[1];
+            document.getElementById('confirmSignupAmountText').innerText = '£' + price;
+            document.getElementById('confirmSignupBtn').innerText = `Confirm & Pay £${price}`;
+            openModal('confirmSignupModal');
+        }
+
+        function closeConfirmSignupModal() {
+            closeModal('confirmSignupModal');
+            const btn = pendingSignupConfirm && pendingSignupConfirm.btn;
+            if (btn) { btn.disabled = false; btn.innerText = "Sign Up"; btn.style.opacity = "1"; }
+            pendingSignupConfirm = null;
+        }
+
+        function confirmSignupPayment() {
+            if (!pendingSignupConfirm) return;
+            const { eventId, name, email, type, successMsg, btn } = pendingSignupConfirm;
+            pendingSignupConfirm = null;
+            closeModal('confirmSignupModal');
+
+            const resetBtn = () => { if (btn) { btn.disabled = false; btn.innerText = "Sign Up"; btn.style.opacity = "1"; } };
+            signupForEvent({ eventId, name, email, type })
+                .then(res => {
+                    render(res);
+                    payForEventSignupNow(eventId, successMsg, resetBtn);
+                })
+                .catch(err => { triggerError(err.message); resetBtn(); });
         }
 
         function closeCancelSignupModal() {
@@ -15027,6 +15090,31 @@
                         Confirm Payment
                     </button>
                     <button onclick="closePaymentModal()" class="w-full py-2 font-bold uppercase text-gray-400 hover:text-black transition">I'll Pay Later</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div id="confirmSignupModal" class="fixed inset-0 bg-black bg-opacity-80 flex items-start justify-center hidden p-4 overflow-y-auto" style="padding-top: 100px; padding-bottom: 24px; z-index: 2000 !important;">
+        <div class="bg-white rounded-xl shadow-2xl max-w-sm w-full border-t-8 border-rose-600">
+            <div class="p-8 text-center max-h-full overflow-y-auto">
+                <div class="w-16 h-16 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto mb-4">
+                    <svg class="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path>
+                    </svg>
+                </div>
+                <h3 class="text-2xl font-black uppercase italic mb-2">Confirm Sign Up</h3>
+                <p id="confirmSignupEventTitle" class="text-sm font-bold text-gray-500 mb-2"></p>
+                <p id="confirmSignupAmountText" class="text-3xl font-black text-rose-600 mb-4"></p>
+
+                <p class="text-[10px] font-bold text-gray-400 uppercase tracking-wide mb-6">This will be charged to your wallet balance straight away. Cancellations within 24 hours of the event are not eligible for a refund.</p>
+
+                <div class="flex flex-col gap-3">
+                    <button onclick="confirmSignupPayment()" id="confirmSignupBtn"
+                            style="background-color: #e11d48 !important; color: #ffffff !important;"
+                            class="w-full py-4 rounded font-black uppercase tracking-widest shadow-lg transition">
+                        Confirm &amp; Pay
+                    </button>
+                    <button onclick="closeConfirmSignupModal()" class="w-full py-2 font-bold uppercase text-gray-400 hover:text-black transition">Cancel</button>
                 </div>
             </div>
         </div>
