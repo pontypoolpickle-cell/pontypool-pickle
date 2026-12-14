@@ -2167,6 +2167,63 @@
             }
         });
 
+        // Bug: members who stayed logged in for a while (the very feature added
+        // above) would sometimes find Sign Up/Payment silently failing until they
+        // logged out and back in. Root cause: the app only ever checked its own
+        // `pickleUser` cache in localStorage to decide "am I logged in" - it never
+        // checked whether the real underlying Supabase Auth session was still
+        // valid. If that session quietly died in the background (e.g. the refresh
+        // token got rotated in another tab and this tab's copy was then rejected
+        // as already-used, or a long period in a backgrounded/suspended tab let it
+        // expire before the auto-refresh timer got a chance to run), the header
+        // kept showing the member as logged in - `pickleUser` was never touched -
+        // right up until an action that actually needs a valid JWT (a signups
+        // table insert, a payment Edge Function call) hit the database and got
+        // rejected, with no clear message pointing at "your session died, log back
+        // in" and no attempt to recover. logoutUser()/loginUser() then simply
+        // established a fresh, valid session, which is why that always "fixed" it.
+        //
+        // sessionExpiredLogout() + ensureFreshSession() below turn that silent,
+        // confusing failure into either an automatic recovery (getSession()
+        // transparently refreshes an expiring-but-still-refreshable token) or, if
+        // it's truly unrecoverable, the same clean logout plus a clear explanation
+        // *before* attempting the action, rather than a cryptic failure partway
+        // through it. onAuthStateChange also catches the case where Supabase Auth
+        // itself gives up on the session (e.g. the cross-tab refresh-token race
+        // above) at the moment it happens, instead of leaving the UI showing a
+        // "logged in" state that no longer actually works for anything.
+        function isAuthSessionError(err) {
+            const msg = (err && err.message) || String(err || '');
+            return /jwt/i.test(msg) || /refresh.?token/i.test(msg) || /session.*(missing|expired|not found)/i.test(msg) || /not authenticated/i.test(msg) || /pgrst301/i.test(msg);
+        }
+
+        function sessionExpiredLogout() {
+            if (!currentUser) return;
+            currentUser = null;
+            localStorage.removeItem('pickleUser');
+            if (typeof updateUIForLogin === 'function') updateUIForLogin();
+            triggerError("Your session has expired - please log in again.");
+        }
+
+        // Call at the start of any flow that needs a working JWT (event signup,
+        // payment, wallet top-up). getSession() is supabase-js's own
+        // recommended way to check this - unlike a plain table/RPC call, it
+        // transparently refreshes an expiring-but-still-valid session first, so
+        // most of the time this just quietly fixes things before the real
+        // request goes out. Only genuinely unrecoverable sessions throw here.
+        async function ensureFreshSession() {
+            if (!currentUser) throw new Error('Please log in first.');
+            const { data, error } = await supabaseClient.auth.getSession();
+            if (error || !data || !data.session) {
+                sessionExpiredLogout();
+                throw new Error('Your session has expired - please log in again.');
+            }
+        }
+
+        supabaseClient.auth.onAuthStateChange((event) => {
+            if (event === 'SIGNED_OUT') sessionExpiredLogout();
+        });
+
         // --- Trusted "now" ---------------------------------------------------
         // Every date/time check that gates something (signup windows, "has this
         // event started", membership expiry) previously trusted the visitor's own
@@ -4668,6 +4725,7 @@
         }
 
         async function callEdgeFunction(name, body) {
+            await ensureFreshSession();
             const { data, error } = await supabaseClient.functions.invoke(name, { body: body || {} });
             if (error) {
                 // supabase-js buries the function's own JSON error body inside
@@ -5034,7 +5092,14 @@
         async function refreshCurrentUserMembership() {
             if (!currentUser) return;
             const username = currentUser.username;
+            // Proactively refreshes an expiring-but-still-valid session before it
+            // actually goes stale, so this runs (on load, and every 2 minutes - see
+            // window.onload below) well ahead of the member ever trying to sign up
+            // or pay. See the comment by ensureFreshSession() above for the full
+            // story on why this matters.
+            try { await ensureFreshSession(); } catch (e) { return; }
             const { data: userRow, error } = await supabaseClient.from('users').select('*').eq('username', username).maybeSingle();
+            if (error && isAuthSessionError(error)) { sessionExpiredLogout(); return; }
             if (error || !userRow) return;
 
             // This function awaits a network request, so the user may have logged out (or
@@ -5441,6 +5506,7 @@
         }
 
         async function signupForEvent(payload) {
+			await ensureFreshSession();
 			const eventRow = (globalData.events || []).find(e => e[0] === payload.eventId);
 			const isFree = eventRow ? (!!eventRow[13] || (!Number(eventRow[11]) && !Number(eventRow[12]))) : false;
 
