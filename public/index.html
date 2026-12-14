@@ -4767,6 +4767,25 @@
             return /insufficient balance/i.test((err && err.message) || '');
         }
 
+        // The signup/cancel/payment edge functions and client-side checks already
+        // write friendly, specific messages for the cases members actually hit
+        // day-to-day (event full, insufficient balance, session expired, no
+        // longer available, etc.) - this only steps in for whatever's left (a
+        // network hiccup, a raw Postgres/edge-function error, something
+        // unexpected), so nobody signing up or paying for an event ever sees a
+        // bare technical string with no idea what to do about it.
+        function friendlySignupError(err) {
+            const msg = (err && err.message) || '';
+            if (!msg) return "Something went wrong - please try again.";
+            if (isAuthSessionError(err)) return "Your session has expired - please log in again.";
+            if (/insufficient balance/i.test(msg)) return msg;
+            if (/filled up|reserve list|no longer available|no unpaid signup found|pending admin approval|please log in/i.test(msg)) {
+                return /no unpaid signup found/i.test(msg) ? "Your reservation for this event is no longer available. Please sign up again." : msg;
+            }
+            if (/network|failed to fetch|timeout|NetworkError/i.test(msg)) return "We couldn't reach the server - please check your connection and try again.";
+            return "Something went wrong and we couldn't complete that. Please try again, or get in touch with the club if it keeps happening.";
+        }
+
         // --- Resume event signup/payment after a wallet top-up -------------------
         // Topping up goes through Stripe Checkout, a full-page redirect that
         // reloads the whole app from scratch - so without this, a member sent
@@ -5754,10 +5773,10 @@
                         if (mySignup && mySignup[6] === 'Paid') {
                             triggerToast(successMsg || "You're already registered and paid for this event!");
                         } else {
-                            triggerError(`We couldn't automatically complete payment for this event (${err.message}). Your spot is being held - tap "Make Payment" on the event to try again.`);
+                            triggerError('We couldn\'t automatically complete payment for this event. Your spot is still being held - tap "Make Payment" on the event to try again.');
                         }
                     }).catch(() => {
-                        triggerError(`We couldn't automatically complete payment for this event (${err.message}). Your spot is being held - tap "Make Payment" on the event to try again.`);
+                        triggerError('We couldn\'t automatically complete payment for this event. Your spot is still being held - tap "Make Payment" on the event to try again.');
                     });
                 })
                 .finally(() => { if (onDone) onDone(); });
@@ -12341,7 +12360,7 @@
             };
 
             const onFailure = (err) => {
-                triggerError(err.message);
+                triggerError(friendlySignupError(err));
                 if (btn) { 
                     btn.disabled = false; 
                     btn.innerText = asReserve ? "Join Reserve List" : "Sign Up"; 
@@ -12430,7 +12449,7 @@
                     return refreshCurrentUserMembership();
                 })
                 .catch(err => {
-                    triggerError(err.message);
+                    triggerError(friendlySignupError(err));
                     btn.disabled = false;
                     btn.innerText = "Confirm Cancellation";
                 });
@@ -12477,7 +12496,7 @@
                     render(res);
                     payForEventSignupNow(eventId, successMsg, resetBtn);
                 })
-                .catch(err => { triggerError(err.message); resetBtn(); });
+                .catch(err => { triggerError(friendlySignupError(err)); resetBtn(); });
         }
 
         function closeCancelSignupModal() {
@@ -12543,7 +12562,7 @@
                         });
                     } else {
                         console.error('Manual event payment failed:', err.message);
-                        triggerError(`Payment failed (${err.message}). Your spot is still being held - please try again.`);
+                        triggerError('We couldn\'t complete that payment. Your spot is still being held - please try again in a moment.');
                     }
                 })
                 .finally(() => {
@@ -12562,7 +12581,7 @@
 			if (asReserve) {
 				signupAsReserve({ eventId, name, email, type })
 					.then(res => { render(res); triggerToast(successMsg); resetBtn(); })
-					.catch(err => { triggerError(err.message); resetBtn(); });
+					.catch(err => { triggerError(friendlySignupError(err)); resetBtn(); });
 			} else {
 				const eventRow = (globalData.events || []).find(e => e[0] === eventId);
 				const isFree = eventRow ? (!!eventRow[13] || (!Number(eventRow[11]) && !Number(eventRow[12]))) : false;
@@ -12574,7 +12593,7 @@
 						// "Registration Successful!" and leaving payment as a separate step.
 						payForEventSignupNow(eventId, successMsg, resetBtn);
 					})
-					.catch(err => { triggerError(err.message); resetBtn(); });
+					.catch(err => { triggerError(friendlySignupError(err)); resetBtn(); });
 			}
 		}
 
