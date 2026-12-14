@@ -4767,6 +4767,59 @@
             return /insufficient balance/i.test((err && err.message) || '');
         }
 
+        // --- Resume event signup/payment after a wallet top-up -------------------
+        // Topping up goes through Stripe Checkout, a full-page redirect that
+        // reloads the whole app from scratch - so without this, a member sent
+        // there because their balance was too low for an event lands back on the
+        // homepage with a full wallet but no memory of what they were trying to
+        // do, and has to find the event again and redo the signup/payment by
+        // hand. Mirrors the RESET_SESSION_KEY pattern above: a short-lived
+        // sessionStorage note of what to finish once the top-up succeeds.
+        const TOPUP_INTENT_KEY = 'pptPendingTopupIntent';
+        const TOPUP_INTENT_MAX_AGE_MS = 2 * 60 * 60 * 1000; // generous - a Stripe Checkout session itself stays open for hours
+
+        function saveTopupIntent(intent) {
+            try { sessionStorage.setItem(TOPUP_INTENT_KEY, JSON.stringify({ ...intent, requestedAt: Date.now() })); } catch (e) { /* sessionStorage unavailable - non-fatal, just means no auto-resume */ }
+        }
+
+        function takePendingTopupIntent() {
+            try {
+                const raw = sessionStorage.getItem(TOPUP_INTENT_KEY);
+                sessionStorage.removeItem(TOPUP_INTENT_KEY);
+                if (!raw) return null;
+                const intent = JSON.parse(raw);
+                if (!intent || (Date.now() - intent.requestedAt) > TOPUP_INTENT_MAX_AGE_MS) return null;
+                return intent;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        // Re-attempts whichever signup/payment step sent the member off to top up,
+        // now that their balance has actually landed. 'retryPayment' means the
+        // Pending Payment signup is still sitting there untouched (the manual
+        // "Make Payment" retry path never cancels it); 'signup' means the original
+        // hold was withdrawn when the balance came up short (see
+        // payForEventSignupNow() below), so the whole signup needs recreating
+        // first, exactly as the original single-click "sign up + pay" would have.
+        function resumePendingTopupIntent() {
+            const intent = takePendingTopupIntent();
+            if (!intent || !currentUser) return;
+            const eventRow = (globalData.events || []).find(e => e[0] === intent.eventId);
+            if (!eventRow) return;
+
+            if (intent.kind === 'retryPayment') {
+                payForEventSignupNow(intent.eventId, intent.successMsg);
+            } else if (intent.kind === 'signup') {
+                signupForEvent({ eventId: intent.eventId, name: intent.name, email: intent.email, type: intent.type })
+                    .then(res => {
+                        render(res);
+                        payForEventSignupNow(intent.eventId, intent.successMsg);
+                    })
+                    .catch(err => triggerError(err.message));
+            }
+        }
+
         function openWalletModal() {
             if (!currentUser) return openAuthModal();
             document.getElementById('walletModalBalance').innerText = '£' + Number(currentUser.balance || 0).toFixed(2);
@@ -4850,9 +4903,17 @@
             if (!params.has('topup')) return;
             if (params.get('topup') === 'success') {
                 triggerToast('Payment received! Your balance is updating now...');
-                if (currentUser) setTimeout(() => refreshCurrentUserMembership(), 1500);
+                if (currentUser) {
+                    setTimeout(() => {
+                        refreshCurrentUserMembership().then(() => resumePendingTopupIntent());
+                    }, 1500);
+                }
             } else if (params.get('topup') === 'cancelled') {
                 triggerToast('Top-up cancelled - no payment was taken.');
+                // Nothing was paid for, so there's nothing to resume - and leaving
+                // this around would otherwise auto-retry a stale signup/payment
+                // attempt the next time they top up for an unrelated reason.
+                takePendingTopupIntent();
             }
             params.delete('topup');
             params.delete('session_id');
@@ -5651,7 +5712,8 @@
                             .then(res => render(res))
                             .catch(() => {})
                             .finally(() => {
-                                triggerError("Insufficient balance - please top up your wallet, then sign up again.");
+                                saveTopupIntent({ kind: 'signup', eventId, name: fullName, email: currentUser.email || '', type: currentUser.role, successMsg });
+                                triggerError("Insufficient balance - top up your wallet and we'll automatically sign you up once it lands.");
                                 openWalletModal();
                             });
                     }
@@ -12394,7 +12456,8 @@
                 })
                 .catch(err => {
                     if (isInsufficientBalanceError(err)) {
-                        triggerError("Insufficient balance - top up your wallet first.");
+                        saveTopupIntent({ kind: 'retryPayment', eventId, successMsg: "Payment Confirmed — Thank You!" });
+                        triggerError("Insufficient balance - top up your wallet and we'll automatically finish this payment once it lands.");
                         closePaymentModal();
                         openWalletModal();
                     } else if (/no unpaid signup found/i.test(err.message || '')) {
