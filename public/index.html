@@ -11655,8 +11655,44 @@
 			else if (maxPlayers) status_ = { label: spacesAvailable + (spacesAvailable === 1 ? ' Spot Left' : ' Spots Left'), style: availabilityStyle };
 			else status_ = { label: 'Open', style: 'background:#fff1f2; color:#be123c;' };
 
-			return { ...status_, places, reserves, spacesAvailable, confirmedCount, reserveCount, maxPlayers };
+			// A Pending Payment hold expires (back to the reserve list / freed
+			// up) at mySignup[7] - surfacing it as a live-ish countdown (rather
+			// than just the static "⏳" badge) so a member glancing at the
+			// Events list actually knows how much time is left before they lose
+			// the spot, instead of finding out only once it's already gone.
+			const paymentDeadline = (mySignup && mySignup[5] === 'Pending Payment') ? mySignup[7] : null;
+
+			return { ...status_, places, reserves, spacesAvailable, confirmedCount, reserveCount, maxPlayers, paymentDeadline };
 		}
+
+        // Shared by the Events list cards and the calendar event popup so a
+        // "Payment Pending" hold shows a consistent, periodically-refreshed
+        // countdown ("12m left to pay" / "1h 5m left to pay" / "1d 3h left to
+        // pay") instead of a static badge with no sense of urgency.
+        function formatPaymentCountdown(deadlineIso) {
+            if (!deadlineIso) return '';
+            const diffMs = new Date(deadlineIso).getTime() - serverNow().getTime();
+            if (diffMs <= 0) return 'payment window expired';
+            const totalMinutes = Math.ceil(diffMs / 60000);
+            if (totalMinutes < 60) return `${totalMinutes}m left to pay`;
+            const totalHours = Math.floor(totalMinutes / 60);
+            const remMinutes = totalMinutes % 60;
+            if (totalHours < 24) return `${totalHours}h ${remMinutes}m left to pay`;
+            const days = Math.floor(totalHours / 24);
+            const remHours = totalHours % 24;
+            return `${days}d ${remHours}h left to pay`;
+        }
+
+        // Re-queries the DOM each tick (rather than tracking per-card intervals)
+        // so it stays correct across however many Payment Pending cards exist
+        // right now, and survives renderEventsList()/openCalendarEventModal()
+        // re-rendering their markup out from under it.
+        function tickPaymentCountdowns() {
+            document.querySelectorAll('[data-payment-countdown]').forEach(el => {
+                el.textContent = formatPaymentCountdown(el.getAttribute('data-payment-countdown'));
+            });
+        }
+        setInterval(tickPaymentCountdowns, 30000);
 
         // --- SPECIAL EVENT (TOURNAMENT) HOMEPAGE BANNER ---
         let specialEventCountdownInterval = null;
@@ -11815,6 +11851,10 @@
                                 <span style="${quickStatus.style}" class="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wide">
                                     ${quickStatus.label}
                                 </span>
+                                ${quickStatus.paymentDeadline ? `
+                                <span style="background:#fff7ed; color:#c2410c;" class="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wide" data-payment-countdown="${quickStatus.paymentDeadline}">
+                                    ${formatPaymentCountdown(quickStatus.paymentDeadline)}
+                                </span>` : ''}
                                 ${quickStatus.places ? `
                                 <span style="${quickStatus.places.style}" class="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wide">
                                     ${quickStatus.places.label}
@@ -12064,7 +12104,9 @@
 			} else if (!allAges && !under18Only && viewerIsUnder18) {
 				accessStatus = "locked"; statusMsg = "This event is not available for Under 18s";
             } else if (isPendingPayment) {
-                accessStatus = "pendingPayment"; statusMsg = "Payment required to keep your spot ⏳";
+                accessStatus = "pendingPayment";
+                const paymentDeadline = mySignup && mySignup[7];
+                statusMsg = `Payment required to keep your spot ⏳${paymentDeadline ? ` — <span data-payment-countdown="${paymentDeadline}">${formatPaymentCountdown(paymentDeadline)}</span>` : ''}`;
             } else if (isConfirmed) {
                 accessStatus = "signedup"; statusMsg = "You're in! ✅";
             } else if (isReserve) {
