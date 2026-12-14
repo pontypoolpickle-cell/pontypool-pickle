@@ -166,7 +166,7 @@
             
             <!-- Logo -->
             <div class="flex items-center space-x-3 cursor-pointer group" onclick="showTab('welcome-page')">
-                <img src="https://i.postimg.cc/432SB48K/13273.jpg" alt="Logo" class="w-10 h-10 md:w-12 md:h-12 object-contain">
+                <img src="https://i.postimg.cc/432SB48K/13273.jpg" alt="Pontypool Pickleball Club logo" class="w-10 h-10 md:w-12 md:h-12 object-contain">
                 <h1 class="text-xl md:text-2xl font-black italic group-hover:text-rose-50 transition uppercase">Pontypool <span class="text-rose-600">Pickleball Club</span></h1>
             </div>
 
@@ -4305,7 +4305,7 @@
 
             container.innerHTML = photos.map((p, i) => `
                 <div class="flex items-center gap-3 bg-gray-50 rounded-xl p-3 border border-gray-100">
-                    <img src="${p.imageUrl}" class="w-16 h-16 object-cover rounded-lg flex-shrink-0 border border-gray-200">
+                    <img src="${p.imageUrl}" alt="${p.caption ? escapeHtml(p.caption) : 'Gallery photo'}" class="w-16 h-16 object-cover rounded-lg flex-shrink-0 border border-gray-200">
                     <div class="flex-grow min-w-0">
                         <p class="text-xs font-bold text-gray-600 truncate">${p.caption || '<span class="italic text-gray-300">No caption</span>'}</p>
                         <label class="flex items-center gap-2 mt-1 cursor-pointer">
@@ -7222,7 +7222,7 @@
                         <td class="px-2 py-4 md:p-6">
                             <div class="flex items-center gap-2">
                                 <span class="inline-flex items-center justify-center flex-shrink-0" style="width: 28px;">
-                                    ${p.isActiveMember ? `<img src="https://i.postimg.cc/g0j5BgSn/Logo-gold.jpg" class="member-gold-badge-lg" title="Active Member">` : ''}
+                                    ${p.isActiveMember ? `<img src="https://i.postimg.cc/g0j5BgSn/Logo-gold.jpg" alt="Active Member" class="member-gold-badge-lg" title="Active Member">` : ''}
                                 </span>
                                 ${avatarThumbHtml(p.name, 'w-7 h-7')}
                                 <button onclick="openProfile('${p.name}')" class="font-black text-left text-xs md:text-lg hover:text-rose-600 transition underline decoration-rose-200 underline-offset-4">
@@ -8698,7 +8698,7 @@
                         <div class="flex items-center gap-2 mb-1 flex-wrap">
                             <span class="skill-badge ${badgeClass}" style="font-size: 9px; padding: 3px 10px;">${badgeText}</span>
                             <span class="bg-rose-600 px-2 py-0.5 rounded text-[10px] font-black uppercase italic text-white">Rank #${skillRank || '—'}</span>
-                            ${p.isActiveMember ? `<img src="https://i.postimg.cc/g0j5BgSn/Logo-gold.jpg" class="member-gold-badge" title="Active Member">` : ''}
+                            ${p.isActiveMember ? `<img src="https://i.postimg.cc/g0j5BgSn/Logo-gold.jpg" alt="Active Member" class="member-gold-badge" title="Active Member">` : ''}
                             ${membershipNumberBadge}
                             ${currentStreak >= 3 ? `<span class="bg-orange-500 px-2 py-0.5 rounded text-[10px] font-black uppercase italic text-white">🔥 ${currentStreak} Win Streak</span>` : ''}
                         </div>
@@ -9079,7 +9079,7 @@
             badgesContainer.innerHTML = `
                 <span class="skill-badge ${view.badgeClass}" style="font-size: 9px; padding: 3px 10px;">${view.badgeText}</span>
                 <span class="bg-rose-600 px-2 py-0.5 rounded text-[10px] font-black uppercase italic text-white">Rank #${view.skillRank || '—'}</span>
-                ${view.p.isActiveMember ? `<img src="https://i.postimg.cc/g0j5BgSn/Logo-gold.jpg" class="member-gold-badge" title="Active Member">` : ''}
+                ${view.p.isActiveMember ? `<img src="https://i.postimg.cc/g0j5BgSn/Logo-gold.jpg" alt="Active Member" class="member-gold-badge" title="Active Member">` : ''}
                 ${view.membershipNumberBadge}
             `;
             statsContainer.innerHTML = view.bodyHtml;
@@ -10289,7 +10289,7 @@
             <div id="membershipAllPlayersList" class="overflow-y-auto space-y-2 divide-y" style="max-height: 340px;">
                 ${players.map(p => `
                     <div class="flex justify-between items-center py-3 gap-3 membership-all-player-row" data-name="${p.name.toLowerCase()}">
-                        <span class="font-bold text-sm uppercase flex-grow flex items-center gap-2">${avatarThumbHtml(p.name, 'w-7 h-7')} ${nameLinkHtml(p.name)} ${p.isActiveMember ? `<img src="https://i.postimg.cc/g0j5BgSn/Logo-gold.jpg" class="member-gold-badge" title="Active Member">` : ''}</span>
+                        <span class="font-bold text-sm uppercase flex-grow flex items-center gap-2">${avatarThumbHtml(p.name, 'w-7 h-7')} ${nameLinkHtml(p.name)} ${p.isActiveMember ? `<img src="https://i.postimg.cc/g0j5BgSn/Logo-gold.jpg" alt="Active Member" class="member-gold-badge" title="Active Member">` : ''}</span>
                         ${memberNames.has(normalizeName(p.name)) ? `
                         <button onclick='openMembershipGiftModal(${JSON.stringify({ name: p.name, endDate: p.membershipEndDate })})'
                                 class="btn-gold px-3 py-2 rounded-full text-[9px] font-black uppercase flex-shrink-0" title="Give 1 month of membership for free">🎁 Free Month</button>
@@ -11192,7 +11192,7 @@
             document.getElementById('merchandiseItemImageUrl').value = item.imageUrl || '';
             document.getElementById('merchandiseItemImageFile').value = '';
             document.getElementById('merchandiseItemCurrentImage').innerHTML = item.imageUrl
-                ? `<img src="${item.imageUrl}" class="h-20 rounded-lg border mt-2 object-cover">` : '';
+                ? `<img src="${item.imageUrl}" alt="${item.name}" class="h-20 rounded-lg border mt-2 object-cover">` : '';
             document.getElementById('merchandiseItemAllowInitials').checked = item.allowInitials !== false;
             openModal('merchandiseItemEditModal');
         }
@@ -11362,7 +11362,7 @@
             if (status === 'Active' && hasValidEnd) {
                 widget.innerHTML = `
                 <div class="card p-8 text-center bg-white shadow-xl border-l-8" style="border-color: var(--ponty-gold) !important;">
-                    <img src="https://i.postimg.cc/g0j5BgSn/Logo-gold.jpg" class="w-10 h-10 rounded-full mx-auto mb-3 object-contain">
+                    <img src="https://i.postimg.cc/g0j5BgSn/Logo-gold.jpg" alt="Active Member badge" class="w-10 h-10 rounded-full mx-auto mb-3 object-contain">
                     <p class="font-black uppercase text-lg mb-1">You're a Member!</p>
                     <p class="text-gray-500 font-bold text-sm mb-4">Your membership is active until <strong>${endDate}</strong>.</p>
                     <button onclick="openMembershipPaymentModal(true)" class="btn-gold px-8 py-3 rounded-full font-black uppercase text-xs tracking-widest shadow-lg">Renew Membership</button>
