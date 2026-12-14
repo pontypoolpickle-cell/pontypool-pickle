@@ -4767,6 +4767,78 @@
             return /insufficient balance/i.test((err && err.message) || '');
         }
 
+        // The signup/cancel/payment edge functions and client-side checks already
+        // write friendly, specific messages for the cases members actually hit
+        // day-to-day (event full, insufficient balance, session expired, no
+        // longer available, etc.) - this only steps in for whatever's left (a
+        // network hiccup, a raw Postgres/edge-function error, something
+        // unexpected), so nobody signing up or paying for an event ever sees a
+        // bare technical string with no idea what to do about it.
+        function friendlySignupError(err) {
+            const msg = (err && err.message) || '';
+            if (!msg) return "Something went wrong - please try again.";
+            if (isAuthSessionError(err)) return "Your session has expired - please log in again.";
+            if (/insufficient balance/i.test(msg)) return msg;
+            if (/filled up|reserve list|no longer available|no unpaid signup found|pending admin approval|please log in/i.test(msg)) {
+                return /no unpaid signup found/i.test(msg) ? "Your reservation for this event is no longer available. Please sign up again." : msg;
+            }
+            if (/network|failed to fetch|timeout|NetworkError/i.test(msg)) return "We couldn't reach the server - please check your connection and try again.";
+            return "Something went wrong and we couldn't complete that. Please try again, or get in touch with the club if it keeps happening.";
+        }
+
+        // --- Resume event signup/payment after a wallet top-up -------------------
+        // Topping up goes through Stripe Checkout, a full-page redirect that
+        // reloads the whole app from scratch - so without this, a member sent
+        // there because their balance was too low for an event lands back on the
+        // homepage with a full wallet but no memory of what they were trying to
+        // do, and has to find the event again and redo the signup/payment by
+        // hand. Mirrors the RESET_SESSION_KEY pattern above: a short-lived
+        // sessionStorage note of what to finish once the top-up succeeds.
+        const TOPUP_INTENT_KEY = 'pptPendingTopupIntent';
+        const TOPUP_INTENT_MAX_AGE_MS = 2 * 60 * 60 * 1000; // generous - a Stripe Checkout session itself stays open for hours
+
+        function saveTopupIntent(intent) {
+            try { sessionStorage.setItem(TOPUP_INTENT_KEY, JSON.stringify({ ...intent, requestedAt: Date.now() })); } catch (e) { /* sessionStorage unavailable - non-fatal, just means no auto-resume */ }
+        }
+
+        function takePendingTopupIntent() {
+            try {
+                const raw = sessionStorage.getItem(TOPUP_INTENT_KEY);
+                sessionStorage.removeItem(TOPUP_INTENT_KEY);
+                if (!raw) return null;
+                const intent = JSON.parse(raw);
+                if (!intent || (Date.now() - intent.requestedAt) > TOPUP_INTENT_MAX_AGE_MS) return null;
+                return intent;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        // Re-attempts whichever signup/payment step sent the member off to top up,
+        // now that their balance has actually landed. 'retryPayment' means the
+        // Pending Payment signup is still sitting there untouched (the manual
+        // "Make Payment" retry path never cancels it); 'signup' means the original
+        // hold was withdrawn when the balance came up short (see
+        // payForEventSignupNow() below), so the whole signup needs recreating
+        // first, exactly as the original single-click "sign up + pay" would have.
+        function resumePendingTopupIntent() {
+            const intent = takePendingTopupIntent();
+            if (!intent || !currentUser) return;
+            const eventRow = (globalData.events || []).find(e => e[0] === intent.eventId);
+            if (!eventRow) return;
+
+            if (intent.kind === 'retryPayment') {
+                payForEventSignupNow(intent.eventId, intent.successMsg);
+            } else if (intent.kind === 'signup') {
+                signupForEvent({ eventId: intent.eventId, name: intent.name, email: intent.email, type: intent.type })
+                    .then(res => {
+                        render(res);
+                        payForEventSignupNow(intent.eventId, intent.successMsg);
+                    })
+                    .catch(err => triggerError(err.message));
+            }
+        }
+
         function openWalletModal() {
             if (!currentUser) return openAuthModal();
             document.getElementById('walletModalBalance').innerText = '£' + Number(currentUser.balance || 0).toFixed(2);
@@ -4850,9 +4922,17 @@
             if (!params.has('topup')) return;
             if (params.get('topup') === 'success') {
                 triggerToast('Payment received! Your balance is updating now...');
-                if (currentUser) setTimeout(() => refreshCurrentUserMembership(), 1500);
+                if (currentUser) {
+                    setTimeout(() => {
+                        refreshCurrentUserMembership().then(() => resumePendingTopupIntent());
+                    }, 1500);
+                }
             } else if (params.get('topup') === 'cancelled') {
                 triggerToast('Top-up cancelled - no payment was taken.');
+                // Nothing was paid for, so there's nothing to resume - and leaving
+                // this around would otherwise auto-retry a stale signup/payment
+                // attempt the next time they top up for an unrelated reason.
+                takePendingTopupIntent();
             }
             params.delete('topup');
             params.delete('session_id');
@@ -5505,6 +5585,49 @@
             return (globalData.signups || []).find(s => s[0] === eventId && s[1] === fullName) || null;
         }
 
+        // Mirrors the refund-eligibility rule in cancel-event-signup/index.ts
+        // exactly (REFUND_CUTOFF_HOURS = 24h before the event starts), so the
+        // cancel confirmation popup can tell a member up front whether they'll
+        // actually get their money back - previously it said nothing about
+        // money at all, so someone cancelling a paid signup within 24 hours of
+        // the event only found out they weren't getting a refund *after*
+        // confirming the cancellation. This is purely informational (the real
+        // decision is always made server-side), so a mismatch here (e.g. a
+        // stale local clock) only affects what's displayed, never what's paid.
+        const REFUND_CUTOFF_HOURS = 24;
+
+        function getCancelRefundInfo(eventId) {
+            const event = (globalData.events || []).find(e => e[0] === eventId);
+            const mySignup = getMySignupForEvent(eventId);
+            if (!event || !mySignup) return null;
+            if (mySignup[6] !== 'Paid') return { isPaid: false, eligible: false, amount: 0 };
+
+            const eventStart = getEventStartDateTime(event);
+            const cutoff = eventStart ? new Date(eventStart.getTime() - REFUND_CUTOFF_HOURS * 3600000) : null;
+            const eligible = !!cutoff && serverNow() < cutoff;
+            const isMemberRate = mySignup[3] === 'Member' || mySignup[3] === 'Admin';
+            const amount = Number((isMemberRate ? event[11] : event[12]) || 0);
+            return { isPaid: true, eligible, amount };
+        }
+
+        function renderCancelRefundNotice(eventId) {
+            const el = document.getElementById('cancelRefundNotice');
+            if (!el) return;
+            const info = getCancelRefundInfo(eventId);
+            if (!info || !info.isPaid || info.amount <= 0) {
+                el.innerHTML = '';
+                return;
+            }
+            // "rose" isn't in this page's compiled Tailwind palette (see the
+            // teal/rose comment near the top of <head> - bg-rose-*/border-rose-*
+            // classes silently do nothing), so the ineligible case is styled
+            // inline instead of with bg-rose-50/border-rose-200/text-rose-700,
+            // which would otherwise render as plain unstyled text here.
+            el.innerHTML = info.eligible
+                ? `<p class="text-xs font-bold text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2">You paid £${info.amount.toFixed(2)} for this - it'll be refunded to your wallet.</p>`
+                : `<p class="text-xs font-bold rounded-lg px-3 py-2" style="color:#be123c; background:#fff1f2; border:1px solid #fecdd3;">This is within 24 hours of the event, so per club policy the £${info.amount.toFixed(2)} you paid will <u>not</u> be refunded.</p>`;
+        }
+
         async function signupForEvent(payload) {
 			await ensureFreshSession();
 			const eventRow = (globalData.events || []).find(e => e[0] === payload.eventId);
@@ -5608,7 +5731,8 @@
                             .then(res => render(res))
                             .catch(() => {})
                             .finally(() => {
-                                triggerError("Insufficient balance - please top up your wallet, then sign up again.");
+                                saveTopupIntent({ kind: 'signup', eventId, name: fullName, email: currentUser.email || '', type: currentUser.role, successMsg });
+                                triggerError("Insufficient balance - top up your wallet and we'll automatically sign you up once it lands.");
                                 openWalletModal();
                             });
                     }
@@ -5649,10 +5773,10 @@
                         if (mySignup && mySignup[6] === 'Paid') {
                             triggerToast(successMsg || "You're already registered and paid for this event!");
                         } else {
-                            triggerError(`We couldn't automatically complete payment for this event (${err.message}). Your spot is being held - tap "Make Payment" on the event to try again.`);
+                            triggerError('We couldn\'t automatically complete payment for this event. Your spot is still being held - tap "Make Payment" on the event to try again.');
                         }
                     }).catch(() => {
-                        triggerError(`We couldn't automatically complete payment for this event (${err.message}). Your spot is being held - tap "Make Payment" on the event to try again.`);
+                        triggerError('We couldn\'t automatically complete payment for this event. Your spot is still being held - tap "Make Payment" on the event to try again.');
                     });
                 })
                 .finally(() => { if (onDone) onDone(); });
@@ -11612,8 +11736,44 @@
 			else if (maxPlayers) status_ = { label: spacesAvailable + (spacesAvailable === 1 ? ' Spot Left' : ' Spots Left'), style: availabilityStyle };
 			else status_ = { label: 'Open', style: 'background:#fff1f2; color:#be123c;' };
 
-			return { ...status_, places, reserves, spacesAvailable, confirmedCount, reserveCount, maxPlayers };
+			// A Pending Payment hold expires (back to the reserve list / freed
+			// up) at mySignup[7] - surfacing it as a live-ish countdown (rather
+			// than just the static "⏳" badge) so a member glancing at the
+			// Events list actually knows how much time is left before they lose
+			// the spot, instead of finding out only once it's already gone.
+			const paymentDeadline = (mySignup && mySignup[5] === 'Pending Payment') ? mySignup[7] : null;
+
+			return { ...status_, places, reserves, spacesAvailable, confirmedCount, reserveCount, maxPlayers, paymentDeadline };
 		}
+
+        // Shared by the Events list cards and the calendar event popup so a
+        // "Payment Pending" hold shows a consistent, periodically-refreshed
+        // countdown ("12m left to pay" / "1h 5m left to pay" / "1d 3h left to
+        // pay") instead of a static badge with no sense of urgency.
+        function formatPaymentCountdown(deadlineIso) {
+            if (!deadlineIso) return '';
+            const diffMs = new Date(deadlineIso).getTime() - serverNow().getTime();
+            if (diffMs <= 0) return 'payment window expired';
+            const totalMinutes = Math.ceil(diffMs / 60000);
+            if (totalMinutes < 60) return `${totalMinutes}m left to pay`;
+            const totalHours = Math.floor(totalMinutes / 60);
+            const remMinutes = totalMinutes % 60;
+            if (totalHours < 24) return `${totalHours}h ${remMinutes}m left to pay`;
+            const days = Math.floor(totalHours / 24);
+            const remHours = totalHours % 24;
+            return `${days}d ${remHours}h left to pay`;
+        }
+
+        // Re-queries the DOM each tick (rather than tracking per-card intervals)
+        // so it stays correct across however many Payment Pending cards exist
+        // right now, and survives renderEventsList()/openCalendarEventModal()
+        // re-rendering their markup out from under it.
+        function tickPaymentCountdowns() {
+            document.querySelectorAll('[data-payment-countdown]').forEach(el => {
+                el.textContent = formatPaymentCountdown(el.getAttribute('data-payment-countdown'));
+            });
+        }
+        setInterval(tickPaymentCountdowns, 30000);
 
         // --- SPECIAL EVENT (TOURNAMENT) HOMEPAGE BANNER ---
         let specialEventCountdownInterval = null;
@@ -11772,6 +11932,10 @@
                                 <span style="${quickStatus.style}" class="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wide">
                                     ${quickStatus.label}
                                 </span>
+                                ${quickStatus.paymentDeadline ? `
+                                <span style="background:#fff7ed; color:#c2410c;" class="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wide" data-payment-countdown="${quickStatus.paymentDeadline}">
+                                    ${formatPaymentCountdown(quickStatus.paymentDeadline)}
+                                </span>` : ''}
                                 ${quickStatus.places ? `
                                 <span style="${quickStatus.places.style}" class="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wide">
                                     ${quickStatus.places.label}
@@ -12021,7 +12185,9 @@
 			} else if (!allAges && !under18Only && viewerIsUnder18) {
 				accessStatus = "locked"; statusMsg = "This event is not available for Under 18s";
             } else if (isPendingPayment) {
-                accessStatus = "pendingPayment"; statusMsg = "Payment required to keep your spot ⏳";
+                accessStatus = "pendingPayment";
+                const paymentDeadline = mySignup && mySignup[7];
+                statusMsg = `Payment required to keep your spot ⏳${paymentDeadline ? ` — <span data-payment-countdown="${paymentDeadline}">${formatPaymentCountdown(paymentDeadline)}</span>` : ''}`;
             } else if (isConfirmed) {
                 accessStatus = "signedup"; statusMsg = "You're in! ✅";
             } else if (isReserve) {
@@ -12163,6 +12329,23 @@
                 return;
             }
 
+            const fullName = currentUserFullName();
+            const email = currentUser.email || "";
+            const successMsg = asReserve ? "Added to Reserve List!" : "Registration Successful!";
+
+            // A fresh (non-reserve) signup for a paid event now asks for an
+            // explicit confirmation of the amount before anything is created or
+            // charged - see openConfirmSignupModal() above.
+            if (!asReserve) {
+                const eventRow = (globalData.events || []).find(e => e[0] === eventId);
+                const isFree = eventRow ? (!!eventRow[13] || (!Number(eventRow[11]) && !Number(eventRow[12]))) : false;
+                if (!isFree) {
+                    closeCalendarEventModal();
+                    openConfirmSignupModal({ eventId, name: fullName, email, type: currentUser.role, successMsg, btn: null });
+                    return;
+                }
+            }
+
             const btn = event.target;
             if (btn) {
                 btn.disabled = true;
@@ -12170,25 +12353,14 @@
                 btn.style.opacity = "0.6";
             }
 
-            const fullName = currentUserFullName();
-            const email = currentUser.email || "";
-            const successMsg = asReserve ? "Added to Reserve List!" : "Registration Successful!";
-
             const onSuccess = (res) => {
                 closeCalendarEventModal();
                 render(res);
-                // A fresh (non-reserve) signup for a paid event pays for itself
-                // immediately - single click, no separate "make payment" step.
-                if (!asReserve) {
-                    const eventRow = (globalData.events || []).find(e => e[0] === eventId);
-                    const isFree = eventRow ? (!!eventRow[13] || (!Number(eventRow[11]) && !Number(eventRow[12]))) : false;
-                    if (!isFree) { payForEventSignupNow(eventId, successMsg); return; }
-                }
                 triggerToast(successMsg);
             };
 
             const onFailure = (err) => {
-                triggerError(err.message);
+                triggerError(friendlySignupError(err));
                 if (btn) { 
                     btn.disabled = false; 
                     btn.innerText = asReserve ? "Join Reserve List" : "Sign Up"; 
@@ -12208,6 +12380,7 @@
         function handleCancelSignupFromCalendar(eventId) {
             closeCalendarEventModal();
             document.getElementById('cancelEventId').value = eventId;
+            renderCancelRefundNotice(eventId);
             openModal('cancelSignupModal');
         }
 
@@ -12225,18 +12398,32 @@
                 logoutUser();
                 return;
             }
+            const fullName = currentUserFullName();
+            const email = currentUser.email || "";
+
+            // A fresh (non-reserve) signup for a paid event now asks for an
+            // explicit confirmation of the amount before anything is created or
+            // charged - see openConfirmSignupModal() above.
+            if (!asReserve) {
+                const eventRow = (globalData.events || []).find(e => e[0] === eventId);
+                const isFree = eventRow ? (!!eventRow[13] || (!Number(eventRow[11]) && !Number(eventRow[12]))) : false;
+                if (!isFree) {
+                    openConfirmSignupModal({ eventId, name: fullName, email, type: currentUser.role, successMsg: "Registration Successful!", btn });
+                    return;
+                }
+            }
+
             if (btn) {
                 btn.disabled = true;
                 btn.innerText = "Signing Up...";
                 btn.style.opacity = "0.7";
             }
-            const fullName = currentUserFullName();
-            const email = currentUser.email || "";
             performSignup(eventId, fullName, email, currentUser.role, asReserve, btn);
         }
 
         function handleCancelSignup(eventId) {
             document.getElementById('cancelEventId').value = eventId;
+            renderCancelRefundNotice(eventId);
             openModal('cancelSignupModal');
         }
 
@@ -12262,10 +12449,54 @@
                     return refreshCurrentUserMembership();
                 })
                 .catch(err => {
-                    triggerError(err.message);
+                    triggerError(friendlySignupError(err));
                     btn.disabled = false;
                     btn.innerText = "Confirm Cancellation";
                 });
+        }
+
+        // --- Explicit "confirm the charge" step before a paid event signup ------
+        // Previously, tapping "Sign Up" on a paid event immediately created the
+        // signup AND charged the wallet in one motion - no price was shown, and
+        // there was no way to back out before the money moved. This interposes a
+        // single confirmation step (price shown up front) between the click and
+        // the actual signup+charge; free events and joining the reserve list
+        // (which never charges anything immediately) skip it entirely.
+        let pendingSignupConfirm = null;
+
+        function openConfirmSignupModal(details) {
+            const eventRow = (globalData.events || []).find(e => e[0] === details.eventId);
+            if (!eventRow) return;
+            const isMemberRate = details.type === 'Member' || details.type === 'Admin';
+            const price = Number((isMemberRate ? eventRow[11] : eventRow[12]) || 0).toFixed(2);
+            pendingSignupConfirm = details;
+            if (details.btn) { details.btn.disabled = true; }
+            document.getElementById('confirmSignupEventTitle').innerText = eventRow[1];
+            document.getElementById('confirmSignupAmountText').innerText = '£' + price;
+            document.getElementById('confirmSignupBtn').innerText = `Confirm & Pay £${price}`;
+            openModal('confirmSignupModal');
+        }
+
+        function closeConfirmSignupModal() {
+            closeModal('confirmSignupModal');
+            const btn = pendingSignupConfirm && pendingSignupConfirm.btn;
+            if (btn) { btn.disabled = false; btn.innerText = "Sign Up"; btn.style.opacity = "1"; }
+            pendingSignupConfirm = null;
+        }
+
+        function confirmSignupPayment() {
+            if (!pendingSignupConfirm) return;
+            const { eventId, name, email, type, successMsg, btn } = pendingSignupConfirm;
+            pendingSignupConfirm = null;
+            closeModal('confirmSignupModal');
+
+            const resetBtn = () => { if (btn) { btn.disabled = false; btn.innerText = "Sign Up"; btn.style.opacity = "1"; } };
+            signupForEvent({ eventId, name, email, type })
+                .then(res => {
+                    render(res);
+                    payForEventSignupNow(eventId, successMsg, resetBtn);
+                })
+                .catch(err => { triggerError(friendlySignupError(err)); resetBtn(); });
         }
 
         function closeCancelSignupModal() {
@@ -12273,6 +12504,8 @@
             document.getElementById('cancelEventId').value = "";
             document.getElementById('cancelConfirmBtn').disabled = false;
             document.getElementById('cancelConfirmBtn').innerText = "Confirm Cancellation";
+            const notice = document.getElementById('cancelRefundNotice');
+            if (notice) notice.innerHTML = '';
         }
 
         function openPaymentModal(eventId, title, amount) {
@@ -12305,7 +12538,8 @@
                 })
                 .catch(err => {
                     if (isInsufficientBalanceError(err)) {
-                        triggerError("Insufficient balance - top up your wallet first.");
+                        saveTopupIntent({ kind: 'retryPayment', eventId, successMsg: "Payment Confirmed — Thank You!" });
+                        triggerError("Insufficient balance - top up your wallet and we'll automatically finish this payment once it lands.");
                         closePaymentModal();
                         openWalletModal();
                     } else if (/no unpaid signup found/i.test(err.message || '')) {
@@ -12328,7 +12562,7 @@
                         });
                     } else {
                         console.error('Manual event payment failed:', err.message);
-                        triggerError(`Payment failed (${err.message}). Your spot is still being held - please try again.`);
+                        triggerError('We couldn\'t complete that payment. Your spot is still being held - please try again in a moment.');
                     }
                 })
                 .finally(() => {
@@ -12347,7 +12581,7 @@
 			if (asReserve) {
 				signupAsReserve({ eventId, name, email, type })
 					.then(res => { render(res); triggerToast(successMsg); resetBtn(); })
-					.catch(err => { triggerError(err.message); resetBtn(); });
+					.catch(err => { triggerError(friendlySignupError(err)); resetBtn(); });
 			} else {
 				const eventRow = (globalData.events || []).find(e => e[0] === eventId);
 				const isFree = eventRow ? (!!eventRow[13] || (!Number(eventRow[11]) && !Number(eventRow[12]))) : false;
@@ -12359,7 +12593,7 @@
 						// "Registration Successful!" and leaving payment as a separate step.
 						payForEventSignupNow(eventId, successMsg, resetBtn);
 					})
-					.catch(err => { triggerError(err.message); resetBtn(); });
+					.catch(err => { triggerError(friendlySignupError(err)); resetBtn(); });
 			}
 		}
 
@@ -14834,7 +15068,8 @@
                     </svg>
                 </div>
                 <h3 class="text-2xl font-black uppercase italic mb-2">Cancel Registration?</h3>
-                <p class="text-gray-600 mb-6 text-sm font-bold">Are you sure? If the event is full, your spot may be given to someone on the reserve list.</p>
+                <p class="text-gray-600 mb-4 text-sm font-bold">Are you sure? If the event is full, your spot may be given to someone on the reserve list.</p>
+                <div id="cancelRefundNotice" class="mb-4"></div>
                 <input type="hidden" id="cancelEventId">
                 <div class="flex flex-col gap-3">
                     <button onclick="confirmCancelSignup()" id="cancelConfirmBtn"
@@ -14874,6 +15109,31 @@
                         Confirm Payment
                     </button>
                     <button onclick="closePaymentModal()" class="w-full py-2 font-bold uppercase text-gray-400 hover:text-black transition">I'll Pay Later</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div id="confirmSignupModal" class="fixed inset-0 bg-black bg-opacity-80 flex items-start justify-center hidden p-4 overflow-y-auto" style="padding-top: 100px; padding-bottom: 24px; z-index: 2000 !important;">
+        <div class="bg-white rounded-xl shadow-2xl max-w-sm w-full border-t-8 border-rose-600">
+            <div class="p-8 text-center max-h-full overflow-y-auto">
+                <div class="w-16 h-16 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto mb-4">
+                    <svg class="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path>
+                    </svg>
+                </div>
+                <h3 class="text-2xl font-black uppercase italic mb-2">Confirm Sign Up</h3>
+                <p id="confirmSignupEventTitle" class="text-sm font-bold text-gray-500 mb-2"></p>
+                <p id="confirmSignupAmountText" class="text-3xl font-black text-rose-600 mb-4"></p>
+
+                <p class="text-[10px] font-bold text-gray-400 uppercase tracking-wide mb-6">This will be charged to your wallet balance straight away. Cancellations within 24 hours of the event are not eligible for a refund.</p>
+
+                <div class="flex flex-col gap-3">
+                    <button onclick="confirmSignupPayment()" id="confirmSignupBtn"
+                            style="background-color: #e11d48 !important; color: #ffffff !important;"
+                            class="w-full py-4 rounded font-black uppercase tracking-widest shadow-lg transition">
+                        Confirm &amp; Pay
+                    </button>
+                    <button onclick="closeConfirmSignupModal()" class="w-full py-2 font-bold uppercase text-gray-400 hover:text-black transition">Cancel</button>
                 </div>
             </div>
         </div>
