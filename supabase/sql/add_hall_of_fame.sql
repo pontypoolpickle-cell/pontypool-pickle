@@ -2,7 +2,9 @@
 -- HALL OF FAME
 -- ============================================================================
 -- Run this once in the Supabase SQL Editor if it hasn't been run already.
--- Safe to re-run (every statement is "if not exists").
+-- Safe to re-run, and safe even if an earlier attempt at this table already
+-- partially ran - every column is added with "add column if not exists"
+-- rather than assumed to already be there from a single CREATE TABLE.
 --
 -- One table backs two kinds of entry, both shown together in one feed on the
 -- new "Hall of Fame" page (see renderHallOfFamePage() in public/index.html):
@@ -29,26 +31,34 @@
 -- ============================================================================
 
 create table if not exists hall_of_fame (
-  id uuid primary key default gen_random_uuid(),
-  -- 'season_champion' | 'manual'
-  entry_type text not null default 'manual',
-  -- 'mixed' | 'womens' - only set when entry_type = 'season_champion'
-  board text,
-  season_id uuid references seasons(id),
-  -- Denormalised snapshot of the season's name at capture time, so this
-  -- entry's title/description still read sensibly even if a season is ever
-  -- renamed later.
-  season_name text,
-  player_name text,
-  -- The player's rating at the moment a season_champion entry was captured.
-  rating integer,
-  title text not null,
-  category text,
-  description text,
-  photo_url text,
-  entry_date date not null default current_date,
-  created_at timestamptz not null default now()
+  id uuid primary key default gen_random_uuid()
 );
+
+-- 'season_champion' | 'manual'
+alter table hall_of_fame add column if not exists entry_type text not null default 'manual';
+-- 'mixed' | 'womens' - only set when entry_type = 'season_champion'
+alter table hall_of_fame add column if not exists board text;
+alter table hall_of_fame add column if not exists season_id uuid references seasons(id);
+-- Denormalised snapshot of the season's name at capture time, so this
+-- entry's title/description still read sensibly even if a season is ever
+-- renamed later.
+alter table hall_of_fame add column if not exists season_name text;
+alter table hall_of_fame add column if not exists player_name text;
+-- The player's rating at the moment a season_champion entry was captured.
+alter table hall_of_fame add column if not exists rating integer;
+alter table hall_of_fame add column if not exists title text;
+alter table hall_of_fame add column if not exists category text;
+alter table hall_of_fame add column if not exists description text;
+alter table hall_of_fame add column if not exists photo_url text;
+alter table hall_of_fame add column if not exists entry_date date not null default current_date;
+alter table hall_of_fame add column if not exists created_at timestamptz not null default now();
+
+-- `title` is logically required (enforced in the app's add/edit form) but is
+-- added above without "not null" so this migration can never fail/abort on a
+-- table that already has rows with no title backfilled - tighten it here
+-- instead, after any existing rows have had a chance to get a real value.
+update hall_of_fame set title = coalesce(title, 'Untitled entry') where title is null;
+alter table hall_of_fame alter column title set not null;
 
 -- Same "no RLS, client code is the boundary" posture as the rest of this
 -- schema - see the note near the top of the main inline schema comment in
