@@ -179,6 +179,7 @@
                 <button onclick="showTab('welcome-page')" id="nav-welcome" class="nav-link py-1">Home</button>
                 <button onclick="showTab('rating-page')" id="nav-rating" class="nav-link py-1">Rating</button>
                 <button onclick="showTab('history-page')" id="nav-history" class="nav-link py-1">History</button>
+                <button onclick="showTab('hall-of-fame-page')" id="nav-hall-of-fame" class="nav-link py-1">Hall of Fame</button>
                 <button onclick="showTab('scramble-page')" id="nav-scramble" class="nav-link py-1">Scramble</button>
                 <button onclick="showTab('ladders-page')" id="nav-ladders" class="nav-link py-1">Ladders</button>
                 <!-- Item #5: only shown while The Randomizer is actually live - see render()/updateRandomizerNavVisibility(). -->
@@ -215,6 +216,7 @@
                 <button onclick="showTab('events-page'); closeMobileMenu();" id="nav-events-m" class="text-left px-2 py-3 border-b border-white border-opacity-10 hover:text-rose-400 transition">📅 Events</button>
                 <button onclick="showTab('rating-page'); closeMobileMenu();" id="nav-rating-m" class="text-left px-2 py-3 border-b border-white border-opacity-10 hover:text-rose-400 transition">🏆 Rating</button>
                 <button onclick="showTab('history-page'); closeMobileMenu();" id="nav-history-m" class="text-left px-2 py-3 border-b border-white border-opacity-10 hover:text-rose-400 transition">📖 History</button>
+                <button onclick="showTab('hall-of-fame-page'); closeMobileMenu();" id="nav-hall-of-fame-m" class="text-left px-2 py-3 border-b border-white border-opacity-10 hover:text-rose-400 transition">🏅 Hall of Fame</button>
                 <button onclick="showTab('scramble-page'); closeMobileMenu();" id="nav-scramble-m" class="text-left px-2 py-3 border-b border-white border-opacity-10 hover:text-rose-400 transition">🔀 Scramble</button>
                 <button onclick="showTab('ladders-page'); closeMobileMenu();" id="nav-ladders-m" class="text-left px-2 py-3 border-b border-white border-opacity-10 hover:text-rose-400 transition">🪜 Ladders</button>
                 <!-- Item #5: only shown while The Randomizer is actually live - see render()/updateRandomizerNavVisibility(). -->
@@ -1261,6 +1263,44 @@
             </div>
         </div>
 
+        <!-- HALL OF FAME PAGE - automatic season champions + admin manual
+             entries, all shown in one feed (newest first). See
+             renderHallOfFamePage()/openManageHallOfFameModal() and the
+             `hall_of_fame` schema comment near the top of this file. -->
+        <div id="hall-of-fame-page" class="tab-content hidden max-w-4xl mx-auto space-y-10 px-4 pb-20">
+            <div class="text-center space-y-4">
+                <h2 class="text-5xl md:text-6xl font-black italic uppercase leading-none text-black">
+                    Hall of <span class="text-rose-600">Fame</span>
+                </h2>
+                <p class="text-lg font-bold text-gray-500 max-w-2xl mx-auto uppercase tracking-wide">Celebrating our champions and standout club moments.</p>
+            </div>
+
+            <!-- LOGIN-REQUIRED MESSAGE (item #2) -->
+            <div id="hallOfFameRestricted" class="card p-12 text-center space-y-6 border-t-8 border-black">
+                <div class="w-20 h-20 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto">
+                    <svg class="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>
+                    </svg>
+                </div>
+                <div class="space-y-2">
+                    <h3 class="text-2xl font-black uppercase italic">Login Required</h3>
+                    <p class="text-gray-500 max-w-sm mx-auto font-bold uppercase text-xs leading-relaxed">
+                        You must be logged in to view this page.
+                    </p>
+                </div>
+                <div class="flex flex-col sm:flex-row justify-center gap-4 pt-4">
+                    <button onclick="openAuthModal()" class="btn-red px-8 py-3 rounded-full font-black uppercase text-sm shadow-lg">Login / Sign Up</button>
+                </div>
+            </div>
+
+            <div id="hallOfFameMainContent" class="hidden space-y-6">
+                <div class="flex justify-end">
+                    <button id="hallOfFameAdminBtn" onclick="openManageHallOfFameModal()" class="hidden bg-black text-white px-6 py-3 rounded-full font-black uppercase text-xs tracking-widest hover:bg-rose-600 transition shadow-lg">🏆 Manage Hall of Fame</button>
+                </div>
+                <div id="hallOfFameListContainer" class="space-y-4"></div>
+            </div>
+        </div>
+
         <div id="admin" class="tab-content hidden max-w-5xl mx-auto space-y-8">   
             <div id="adminDashboard" class="animate-fade-in">
     
@@ -1343,9 +1383,10 @@
                         <button onclick="openCancellationsReportModal()" class="w-full bg-white text-black border-2 border-gray-300 py-4 rounded-xl font-black uppercase hover:bg-gray-100 transition shadow-lg">🚫 Cancellations Report</button>
                         <button onclick="openFinanceModal()" class="w-full bg-white text-black border-2 border-gray-300 py-4 rounded-xl font-black uppercase hover:bg-gray-100 transition shadow-lg">💰 Finance</button>
                     </div>
-                    <!-- Row 1d: Homepage Photo Gallery (item #4) -->
-                    <div class="grid grid-cols-1 gap-4 mb-4">
+                    <!-- Row 1d: Homepage Photo Gallery (item #4) + Hall of Fame -->
+                    <div class="grid grid-cols-2 gap-4 mb-4">
                         <button onclick="openManageGalleryModal()" class="w-full bg-white text-black border-2 border-gray-300 py-4 rounded-xl font-black uppercase hover:bg-gray-100 transition shadow-lg">🖼️ Manage Homepage Gallery</button>
+                        <button onclick="openManageHallOfFameModal()" class="w-full bg-white text-black border-2 border-gray-300 py-4 rounded-xl font-black uppercase hover:bg-gray-100 transition shadow-lg">🏆 Manage Hall of Fame</button>
                     </div>
 
                     <!-- Row 2: Centered Underneath -->
@@ -1555,7 +1596,7 @@
 		document.getElementById('hamburgerIcon').classList.remove('hidden');
 		document.getElementById('hamburgerClose').classList.add('hidden');
 	}
-      let globalData = { history: [], standings: [], names: [], siteSettings: {}, faqs: [], galleryPhotos: [] };
+      let globalData = { history: [], standings: [], names: [], siteSettings: {}, faqs: [], galleryPhotos: [], hallOfFame: [] };
         const MEMBER_PRICE_PER_HOUR = 2.50;
         const NON_MEMBER_PRICE_PER_HOUR = 4.00;
         let currentRankingView = 'mixed'; // 'mixed' or 'women' - see setRankingView()/renderStandings()
@@ -1828,6 +1869,34 @@
           is_active boolean not null default true,
           created_at timestamptz default now()
         );
+
+        -- Hall of Fame - see supabase/sql/add_hall_of_fame.sql for the full
+        -- explanation. Two kinds of row share one table/one feed: automatic
+        -- "season_champion" entries (captured by captureSeasonHallOfFameChampions(),
+        -- called from startNewSeason() the moment a season is archived - see the
+        -- comment there) and free-form "manual" entries an admin adds by hand
+        -- from the "Manage Hall of Fame" admin panel (e.g. a Randomizer winner
+        -- or a win-streak record) - see renderHallOfFamePage()/
+        -- openManageHallOfFameModal() in this file. Photos are uploaded to the
+        -- same public "event-documents" Storage bucket already used for Rules
+        -- PDFs / merchandise / gallery photos above (path prefix
+        -- "hall-of-fame/") - no extra bucket needs creating.
+        create table hall_of_fame (
+          id uuid primary key default gen_random_uuid(),
+          entry_type text not null default 'manual', -- 'season_champion' | 'manual'
+          board text, -- 'mixed' | 'womens' - only set when entry_type = 'season_champion'
+          season_id uuid references seasons(id),
+          season_name text,
+          player_name text,
+          rating integer,
+          title text not null,
+          category text,
+          description text,
+          photo_url text,
+          entry_date date not null default current_date,
+          created_at timestamptz not null default now()
+        );
+        alter table hall_of_fame disable row level security;
 
         -- Merchandise (club shop) - fully admin-manageable so new products,
         -- sizes and prices can be added/edited/removed from the Admin panel
@@ -2397,6 +2466,13 @@
         // same number at the start of a season, but a brand-new signup joining
         // mid-season still gets the usual "new player" baseline, not this one.
         const SEASON_RESET_ELO = 1500;
+        // Hall of Fame: the minimum number of games a player must have played
+        // on a board THIS season to be eligible for that board's automatic
+        // "season_champion" entry (see captureSeasonHallOfFameChampions()
+        // below) - without this, someone who played (and won) just one or two
+        // games could end up "Season Champion" ahead of the club's most
+        // active, consistently top-rated players.
+        const HALL_OF_FAME_MIN_SEASON_GAMES = 10;
         let liveScrambleIdMap = {};
         let ladderGameIdMap = {};
 		
@@ -2933,7 +3009,27 @@
                         sortOrder: Number(g.sort_order || 0),
                         isActive: !!g.is_active
                     }))
-                    .sort((a, b) => a.sortOrder - b.sortOrder)
+                    .sort((a, b) => a.sortOrder - b.sortOrder),
+                // Hall of Fame - automatic season champions + admin manual
+                // entries, newest first. See renderHallOfFamePage()/
+                // captureSeasonHallOfFameChampions() in this file.
+                hallOfFame: (payload.hallOfFame || [])
+                    .map(h => ({
+                        id: h.id,
+                        entryType: h.entry_type || 'manual',
+                        board: h.board || null,
+                        seasonId: h.season_id || null,
+                        seasonName: h.season_name || '',
+                        playerName: h.player_name || '',
+                        rating: h.rating != null ? Number(h.rating) : null,
+                        title: h.title,
+                        category: h.category || '',
+                        description: h.description || '',
+                        photoUrl: h.photo_url || '',
+                        entryDate: h.entry_date,
+                        createdAt: h.created_at
+                    }))
+                    .sort((a, b) => (b.entryDate || '').localeCompare(a.entryDate || '') || (b.createdAt || '').localeCompare(a.createdAt || ''))
             };
         }
 		
@@ -3261,7 +3357,8 @@
                 merchandiseItemsRes,
                 merchandiseSizesRes,
                 merchandiseOrdersRes,
-                galleryPhotosRes
+                galleryPhotosRes,
+                hallOfFameRes
             ] = await Promise.all([
                 supabaseClient.from('players').select('*').order('name', { ascending: true }),
                 fetchAllMatches(() => supabaseClient.from('matches').select('*').order('match_date', { ascending: false }).order('created_at', { ascending: false })),
@@ -3311,7 +3408,11 @@
                 // Item #4: homepage photo gallery - degrades gracefully (empty
                 // gallery, no error thrown) until the `gallery_photos` migration
                 // comment near the top of this file has been run.
-                supabaseClient.from('gallery_photos').select('*').order('sort_order', { ascending: true })
+                supabaseClient.from('gallery_photos').select('*').order('sort_order', { ascending: true }),
+                // Hall of Fame - degrades gracefully (empty feed, no error
+                // thrown) until the `hall_of_fame` migration comment near the
+                // top of this file has been run.
+                supabaseClient.from('hall_of_fame').select('*').order('entry_date', { ascending: false })
             ]);
 
             // Item #7: first-run auto-seed - if the faqs table exists but is empty
@@ -3392,7 +3493,8 @@
 				merchandiseItems: merchandiseItemRows,
 				merchandiseSizes: merchandiseSizeRows,
 				merchandiseOrders: merchandiseOrdersRes.data || [],
-				galleryPhotos: galleryPhotosRes.data || []
+				galleryPhotos: galleryPhotosRes.data || [],
+				hallOfFame: hallOfFameRes.data || []
 			});
         }
 
@@ -4560,6 +4662,172 @@
             deleteGalleryPhoto(id)
                 .then(r => { render(r); renderManageGalleryList(); triggerToast("Photo removed."); })
                 .catch(err => triggerError(err.message));
+        }
+
+        // --- HALL OF FAME ----------------------------------------------------
+        function formatHallOfFameDate(iso) {
+            if (!iso) return '';
+            const d = new Date(iso + 'T00:00:00');
+            if (isNaN(d.getTime())) return '';
+            const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+            return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
+        }
+
+        // Public-facing feed - read-only (all editing happens from the
+        // "Manage Hall of Fame" admin panel below), rendered for every
+        // logged-in visitor once the page's login gate (see showTab()) lets
+        // hallOfFameMainContent show. Also toggles the "Manage Hall of Fame"
+        // button itself, same pattern as merchandiseAdminViewToggle.
+        function renderHallOfFamePage() {
+            const container = document.getElementById('hallOfFameListContainer');
+            if (!container) return;
+            const isAdmin = !!(currentUser && currentUser.role === 'Admin');
+            const adminBtn = document.getElementById('hallOfFameAdminBtn');
+            if (adminBtn) adminBtn.classList.toggle('hidden', !isAdmin);
+
+            const entries = globalData.hallOfFame || [];
+            if (!entries.length) {
+                container.innerHTML = `<p class="text-gray-400 italic text-sm text-center py-12">No Hall of Fame entries yet${isAdmin ? ' - add one above, or wait for the first season to end.' : '.'}</p>`;
+                return;
+            }
+
+            container.innerHTML = entries.map(e => {
+                const isChampion = e.entryType === 'season_champion';
+                const isWomens = e.board === 'womens';
+                const borderClass = isChampion ? (isWomens ? 'border-purple-500' : 'border-indigo-500') : 'border-rose-600';
+                const badgeHtml = isChampion
+                    ? `<span class="inline-flex items-center gap-1.5 ${isWomens ? 'bg-purple-100 text-purple-700' : 'bg-indigo-100 text-indigo-700'} px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest">🏆 ${isWomens ? "Women's Rankings Champion" : 'Mixed Champion'}</span>`
+                    : (e.category ? `<span class="inline-flex items-center gap-1.5 bg-rose-100 text-rose-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest">${escapeHtml(e.category)}</span>` : '');
+                return `
+                    <div class="card p-6 md:p-8 bg-white border-l-8 ${borderClass} shadow-xl flex flex-col md:flex-row gap-6 items-start">
+                        ${e.photoUrl ? `<img src="${e.photoUrl}" alt="${escapeHtml(e.title)}" loading="lazy" decoding="async" class="w-full md:w-40 h-40 object-cover rounded-xl flex-shrink-0 border border-gray-100">` : ''}
+                        <div class="flex-grow min-w-0 space-y-2">
+                            <div class="flex flex-wrap items-center gap-2">
+                                ${badgeHtml}
+                                <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">${formatHallOfFameDate(e.entryDate)}</span>
+                            </div>
+                            <h3 class="text-xl md:text-2xl font-black italic uppercase tracking-tight text-black">${escapeHtml(e.title)}</h3>
+                            ${e.playerName ? `<p class="text-sm font-bold text-gray-600">${nameLinkHtml(e.playerName)}${e.rating != null ? ` &bull; Rating ${e.rating}` : ''}</p>` : ''}
+                            ${e.description ? `<p class="text-gray-600 font-medium">${escapeHtml(e.description)}</p>` : ''}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function populateHallOfFamePlayerSuggestions() {
+            const list = document.getElementById('hallOfFamePlayerSuggestions');
+            if (list) list.innerHTML = (globalData.names || []).map(n => `<option value="${escapeHtml(n)}">`).join('');
+        }
+
+        function openManageHallOfFameModal() {
+            if (!currentUser || currentUser.role !== 'Admin') return triggerError("Admin access required.");
+            renderManageHallOfFameList();
+            openModal('manageHallOfFameModal');
+        }
+
+        function renderManageHallOfFameList() {
+            const container = document.getElementById('manageHallOfFameList');
+            if (!container) return;
+            const entries = globalData.hallOfFame || [];
+
+            if (!entries.length) {
+                container.innerHTML = `<p class="text-center text-gray-400 italic py-8 text-sm">No entries yet - add one below.</p>`;
+                return;
+            }
+
+            container.innerHTML = entries.map(e => `
+                <div class="flex items-center gap-3 bg-gray-50 rounded-xl p-3 border border-gray-100">
+                    ${e.photoUrl
+                        ? `<img src="${e.photoUrl}" alt="${escapeHtml(e.title)}" class="w-14 h-14 object-cover rounded-lg flex-shrink-0 border border-gray-200">`
+                        : `<div class="w-14 h-14 rounded-lg flex-shrink-0 bg-gray-200 flex items-center justify-center text-xl">${e.entryType === 'season_champion' ? '🏆' : '⭐'}</div>`}
+                    <div class="flex-grow min-w-0">
+                        <p class="text-xs font-black text-gray-700 truncate">${escapeHtml(e.title)}</p>
+                        <p class="text-[10px] font-bold text-gray-400 uppercase truncate">${e.entryDate || ''}${e.playerName ? ' &bull; ' + escapeHtml(e.playerName) : ''}${e.entryType === 'season_champion' ? ' &bull; Auto-captured' : ''}</p>
+                    </div>
+                    <button onclick="openEditHallOfFameModal('${e.id}')" class="p-2 text-gray-400 hover:text-rose-600 transition flex-shrink-0" title="Edit entry">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+                    </button>
+                    <button onclick="handleDeleteHallOfFameEntry('${e.id}')" class="p-2 text-gray-300 hover:text-rose-600 transition flex-shrink-0" title="Delete entry">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        function handleDeleteHallOfFameEntry(id) {
+            if (!currentUser || currentUser.role !== 'Admin') return triggerError("Admin access required.");
+            if (!confirm("Delete this Hall of Fame entry? This cannot be undone.")) return;
+            deleteHallOfFameEntryRow(id)
+                .then(r => { render(r); renderManageHallOfFameList(); triggerToast("Entry deleted."); })
+                .catch(err => triggerError(err.message));
+        }
+
+        let hallOfFameEditTarget = null;
+
+        function openAddHallOfFameModal() {
+            if (!currentUser || currentUser.role !== 'Admin') return triggerError("Admin access required.");
+            hallOfFameEditTarget = null;
+            populateHallOfFamePlayerSuggestions();
+            document.getElementById('hallOfFameEntryModalTitle').innerText = 'Add Hall of Fame Entry';
+            document.getElementById('hallOfFameEntryTitle').value = '';
+            document.getElementById('hallOfFameEntryCategory').value = '';
+            document.getElementById('hallOfFameEntryPlayerName').value = '';
+            document.getElementById('hallOfFameEntryDate').value = new Date().toISOString().slice(0, 10);
+            document.getElementById('hallOfFameEntryDescription').value = '';
+            document.getElementById('hallOfFameEntryImageFile').value = '';
+            document.getElementById('hallOfFameEntryCurrentImage').innerHTML = '';
+            openModal('hallOfFameEntryEditModal');
+        }
+
+        function openEditHallOfFameModal(id) {
+            if (!currentUser || currentUser.role !== 'Admin') return triggerError("Admin access required.");
+            const entry = (globalData.hallOfFame || []).find(e => e.id === id);
+            if (!entry) return triggerError("Entry not found.");
+            hallOfFameEditTarget = entry;
+            populateHallOfFamePlayerSuggestions();
+            document.getElementById('hallOfFameEntryModalTitle').innerText = 'Edit Hall of Fame Entry';
+            document.getElementById('hallOfFameEntryTitle').value = entry.title || '';
+            document.getElementById('hallOfFameEntryCategory').value = entry.category || '';
+            document.getElementById('hallOfFameEntryPlayerName').value = entry.playerName || '';
+            document.getElementById('hallOfFameEntryDate').value = entry.entryDate || '';
+            document.getElementById('hallOfFameEntryDescription').value = entry.description || '';
+            document.getElementById('hallOfFameEntryImageFile').value = '';
+            document.getElementById('hallOfFameEntryCurrentImage').innerHTML = entry.photoUrl
+                ? `<img src="${entry.photoUrl}" alt="${escapeHtml(entry.title)}" class="h-20 rounded-lg border mt-2 object-cover">` : '';
+            openModal('hallOfFameEntryEditModal');
+        }
+
+        function saveHallOfFameEntry() {
+            if (!currentUser || currentUser.role !== 'Admin') return triggerError("Admin access required.");
+            const title = document.getElementById('hallOfFameEntryTitle').value.trim();
+            if (!title) return triggerError("Please enter a title for this entry.");
+            const category = document.getElementById('hallOfFameEntryCategory').value.trim();
+            const playerName = document.getElementById('hallOfFameEntryPlayerName').value.trim();
+            const entryDate = document.getElementById('hallOfFameEntryDate').value || new Date().toISOString().slice(0, 10);
+            const description = document.getElementById('hallOfFameEntryDescription').value.trim();
+            const fileInput = document.getElementById('hallOfFameEntryImageFile');
+            const file = fileInput.files && fileInput.files[0];
+            const existingPhotoUrl = hallOfFameEditTarget ? hallOfFameEditTarget.photoUrl : '';
+
+            const btn = document.getElementById('hallOfFameEntrySaveBtn');
+            btn.disabled = true; btn.innerText = 'Saving...';
+
+            (file ? uploadHallOfFameImage(file) : Promise.resolve(existingPhotoUrl))
+                .then(photoUrl => {
+                    const data = { title, category, playerName, entryDate, description, photoUrl };
+                    return hallOfFameEditTarget
+                        ? updateHallOfFameEntry(hallOfFameEditTarget.id, data)
+                        : addHallOfFameEntry(data);
+                })
+                .then(r => {
+                    render(r);
+                    renderManageHallOfFameList();
+                    triggerToast(hallOfFameEditTarget ? "Entry updated." : "Entry added.");
+                    closeModal('hallOfFameEntryEditModal');
+                })
+                .catch(err => triggerError(err.message))
+                .finally(() => { btn.disabled = false; btn.innerText = 'Save'; });
         }
 
         // Manual override only (admin "Manage Players" profile) - automatic
@@ -6391,6 +6659,50 @@
         // finalization code), so a past season's full history and win/loss
         // record stay available forever (see the "Past Seasons" section on
         // player profiles, and the season filter on the Match History page).
+        // Hall of Fame: called from startNewSeason() (see above) right before
+        // the season being archived loses its live ratings. Creates at most
+        // one "season_champion" hall_of_fame row per board (Mixed/Women's
+        // Rankings) - whoever is currently rated highest on that board,
+        // provided they've played at least HALL_OF_FAME_MIN_SEASON_GAMES
+        // games this season (hidden players are never eligible). If nobody
+        // qualifies on a board, no entry is created for it - an admin can
+        // always add a champion by hand afterwards from the "Manage Hall of
+        // Fame" panel (and can also edit an auto-captured entry later, e.g.
+        // to add a photo once one's available).
+        async function captureSeasonHallOfFameChampions(season, nowIso) {
+            const { data: players, error } = await supabaseClient
+                .from('players')
+                .select('name, elo, total_games, female_elo, female_total_games, is_hidden');
+            if (error) throw new Error(error.message);
+
+            const boards = [
+                { board: 'mixed', label: 'Mixed', eloKey: 'elo', gamesKey: 'total_games' },
+                { board: 'womens', label: "Women's Rankings", eloKey: 'female_elo', gamesKey: 'female_total_games' }
+            ];
+
+            for (const b of boards) {
+                const eligible = (players || []).filter(p =>
+                    !p.is_hidden && Number(p[b.gamesKey] || 0) >= HALL_OF_FAME_MIN_SEASON_GAMES
+                );
+                if (!eligible.length) continue;
+                eligible.sort((x, y) => Number(y[b.eloKey] || 0) - Number(x[b.eloKey] || 0));
+                const champion = eligible[0];
+                const rating = Math.round(Number(champion[b.eloKey] || 0));
+                const { error: insertError } = await supabaseClient.from('hall_of_fame').insert({
+                    entry_type: 'season_champion',
+                    board: b.board,
+                    season_id: season.id,
+                    season_name: season.name,
+                    player_name: champion.name,
+                    rating,
+                    title: `${season.name} ${b.label} Champion`,
+                    description: `Finished ${season.name} top of the ${b.label} board with a rating of ${rating} across ${champion[b.gamesKey]} games.`,
+                    entry_date: nowIso.slice(0, 10)
+                });
+                if (insertError) throw new Error(insertError.message);
+            }
+        }
+
         async function startNewSeason(seasonName) {
             const name = String(seasonName || '').trim();
             if (!name) throw new Error('Please enter a name for the new season.');
@@ -6398,8 +6710,25 @@
             const nowIso = serverNow().toISOString();
 
             const { data: openSeasons, error: openSeasonsError } = await supabaseClient
-                .from('seasons').select('id').is('ended_at', null);
+                .from('seasons').select('id, name').is('ended_at', null);
             if (openSeasonsError) throw new Error(openSeasonsError.message);
+
+            // Hall of Fame: snapshot whoever is currently top of each board
+            // (Mixed/Women's Rankings) while these are still THIS season's
+            // live ratings - recalculateAllEloFromScratch() never replays an
+            // archived season (see the comment on that function), so this is
+            // the last moment these numbers can ever be read as "this
+            // season's final standings". Best-effort: if the hall_of_fame
+            // table hasn't been migrated in yet, this is skipped rather than
+            // blocking "Start New Season" entirely - same "degrade gracefully
+            // until the migration is run" pattern used for faqs/merchandise/
+            // gallery_photos elsewhere in this file.
+            if (openSeasons && openSeasons.length) {
+                try {
+                    await captureSeasonHallOfFameChampions(openSeasons[0], nowIso);
+                } catch (e) { console.warn('Hall of Fame champion capture skipped:', e.message); }
+            }
+
             if (openSeasons && openSeasons.length) {
                 const { error: closeError } = await supabaseClient
                     .from('seasons')
@@ -6611,6 +6940,7 @@
 				// Contact/policy-documents section of Club Info stay public).
 				if(id === 'events-page') applyLoginGate('eventsRestricted', 'eventsMainContent');
 				if(id === 'history-page') applyLoginGate('historyRestricted', 'historyMainContent');
+				if(id === 'hall-of-fame-page') applyLoginGate('hallOfFameRestricted', 'hallOfFameMainContent');
 				if(id === 'club-info-page') applyLoginGate('clubInfoRestricted', 'clubInfoGatedContent');
 				if(id === 'merchandise-page') applyLoginGate('merchandiseRestricted', 'merchandiseMainContent');
 				// Item #4: the Profile tab itself is just login-gated (any logged-in
@@ -7364,6 +7694,7 @@
             renderRulesPdfCard();
             renderHomepageGallery();
             renderMerchandise();
+            renderHallOfFamePage();
 
             // Populate location dropdown
             const locationSelect = document.getElementById('evtLocation');
@@ -11373,6 +11704,68 @@
             return refreshAllData();
         }
 
+        // Hall of Fame - reuses the same public "event-documents" Storage
+        // bucket already used for Rules PDFs / merchandise / gallery photos
+        // above (path prefix "hall-of-fame/") - no extra bucket needs
+        // creating. See the `hall_of_fame` schema comment near the top of
+        // this file.
+        const HALL_OF_FAME_IMAGE_BUCKET = 'event-documents';
+        const HALL_OF_FAME_IMAGE_MAX_DIMENSION = 1200;
+
+        async function uploadHallOfFameImage(file) {
+            const resized = await resizeImageForUpload(file, HALL_OF_FAME_IMAGE_MAX_DIMENSION, 0.85);
+            const safeName = resized.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+            const path = `hall-of-fame/${Date.now()}-${safeName}`;
+            const { error } = await supabaseClient.storage.from(HALL_OF_FAME_IMAGE_BUCKET).upload(path, resized, {
+                cacheControl: '31536000',
+                upsert: false,
+                contentType: resized.type || 'image/jpeg'
+            });
+            if (error) throw new Error(`Could not upload image (${error.message}). Make sure the "${HALL_OF_FAME_IMAGE_BUCKET}" storage bucket has been created - see the setup notes near the top of this file.`);
+            const { data: publicUrlData } = supabaseClient.storage.from(HALL_OF_FAME_IMAGE_BUCKET).getPublicUrl(path);
+            return publicUrlData.publicUrl;
+        }
+
+        // Manual entries only - a "season_champion" entry is only ever
+        // created by captureSeasonHallOfFameChampions() above, but admins can
+        // still edit/delete ANY entry (including season_champion ones, e.g.
+        // to add a photo once one's available) via updateHallOfFameEntry()/
+        // deleteHallOfFameEntryRow() below - those two don't touch
+        // entry_type, board or season_id, so an edited champion entry stays
+        // tagged as the champion it is.
+        async function addHallOfFameEntry(data) {
+            const { error } = await supabaseClient.from('hall_of_fame').insert({
+                entry_type: 'manual',
+                title: data.title,
+                category: data.category || null,
+                player_name: data.playerName || null,
+                description: data.description || null,
+                photo_url: data.photoUrl || null,
+                entry_date: data.entryDate || new Date().toISOString().slice(0, 10)
+            });
+            if (error) throw new Error(error.message);
+            return refreshAllData();
+        }
+
+        async function updateHallOfFameEntry(id, data) {
+            const { error } = await supabaseClient.from('hall_of_fame').update({
+                title: data.title,
+                category: data.category || null,
+                player_name: data.playerName || null,
+                description: data.description || null,
+                photo_url: data.photoUrl || null,
+                entry_date: data.entryDate || new Date().toISOString().slice(0, 10)
+            }).eq('id', id);
+            if (error) throw new Error(error.message);
+            return refreshAllData();
+        }
+
+        async function deleteHallOfFameEntryRow(id) {
+            const { error } = await supabaseClient.from('hall_of_fame').delete().eq('id', id);
+            if (error) throw new Error(error.message);
+            return refreshAllData();
+        }
+
         async function addMerchandiseItem(data) {
             const { error } = await supabaseClient.from('merchandise_items').insert({
                 name: data.name,
@@ -14397,6 +14790,69 @@
             </div>
             <div class="px-6 py-4 pb-6 overflow-y-auto flex-1">
                 <div id="manageGalleryList" class="space-y-2"></div>
+            </div>
+        </div>
+    </div>
+    <!-- MANAGE HALL OF FAME MODAL -->
+    <div id="manageHallOfFameModal" class="fixed inset-0 bg-black bg-opacity-80 flex items-start justify-center hidden p-4" style="padding-top: 80px; z-index: 750 !important;">
+        <div class="bg-white rounded-xl shadow-2xl max-w-lg w-full overflow-hidden border-t-8 border-gray-800" style="max-height: calc(100dvh - 120px); display: flex; flex-direction: column;">
+            <div class="p-6 pb-4 flex justify-between items-start flex-shrink-0">
+                <div>
+                    <h3 class="text-2xl font-black uppercase italic">🏆 Manage Hall of Fame</h3>
+                    <p class="text-[10px] font-bold text-gray-400 uppercase tracking-widest mt-1">Season champions are added automatically - add tournament wins, records and more by hand</p>
+                </div>
+                <button onclick="closeModal('manageHallOfFameModal')" class="text-gray-400 hover:text-black transition text-2xl font-black leading-none">✕</button>
+            </div>
+            <div class="px-6 pb-4 flex-shrink-0 border-b border-gray-100">
+                <button onclick="openAddHallOfFameModal()" class="w-full border-2 border-dashed border-gray-300 text-gray-400 hover:border-rose-600 hover:text-rose-600 rounded-lg py-4 font-black uppercase text-xs tracking-widest transition mb-4">+ Add Entry</button>
+            </div>
+            <div class="px-6 py-4 pb-6 overflow-y-auto flex-1">
+                <div id="manageHallOfFameList" class="space-y-2"></div>
+            </div>
+        </div>
+    </div>
+    <!-- HALL OF FAME ENTRY EDIT MODAL -->
+    <div id="hallOfFameEntryEditModal" class="fixed inset-0 bg-black bg-opacity-80 flex items-start justify-center hidden p-4" style="padding-top: 100px; z-index: 760 !important;">
+        <div class="bg-white rounded-xl shadow-2xl max-w-lg w-full overflow-hidden border-t-8 border-gray-800" style="max-height: calc(100dvh - 140px); display: flex; flex-direction: column;">
+            <div class="p-6 pb-4 flex justify-between items-start flex-shrink-0">
+                <h3 id="hallOfFameEntryModalTitle" class="text-2xl font-black uppercase italic">Add Hall of Fame Entry</h3>
+                <button onclick="closeModal('hallOfFameEntryEditModal')" class="text-gray-400 hover:text-black transition text-2xl font-black leading-none">✕</button>
+            </div>
+            <div class="px-6 pb-6 space-y-4 overflow-y-auto">
+                <div>
+                    <label class="block text-[10px] font-black uppercase text-gray-400 tracking-widest mb-1">Title</label>
+                    <input type="text" id="hallOfFameEntryTitle" placeholder="e.g. March 2026 Randomizer Winner" class="input-field border-2 w-full">
+                </div>
+                <div>
+                    <label class="block text-[10px] font-black uppercase text-gray-400 tracking-widest mb-1">Category (optional)</label>
+                    <input type="text" id="hallOfFameEntryCategory" list="hallOfFameCategorySuggestions" placeholder="e.g. Randomizer Winner, Win Streak Record, Tournament Winner" class="input-field border-2 w-full">
+                    <datalist id="hallOfFameCategorySuggestions">
+                        <option value="Randomizer Winner">
+                        <option value="Tournament Winner">
+                        <option value="Win Streak Record">
+                        <option value="Most Improved">
+                        <option value="Special Recognition">
+                    </datalist>
+                </div>
+                <div>
+                    <label class="block text-[10px] font-black uppercase text-gray-400 tracking-widest mb-1">Player Name (optional)</label>
+                    <input type="text" id="hallOfFameEntryPlayerName" list="hallOfFamePlayerSuggestions" placeholder="e.g. Charlotte Weaver" class="input-field border-2 w-full">
+                    <datalist id="hallOfFamePlayerSuggestions"></datalist>
+                </div>
+                <div>
+                    <label class="block text-[10px] font-black uppercase text-gray-400 tracking-widest mb-1">Date</label>
+                    <input type="date" id="hallOfFameEntryDate" class="input-field border-2 w-full">
+                </div>
+                <div>
+                    <label class="block text-[10px] font-black uppercase text-gray-400 tracking-widest mb-1">Description (optional)</label>
+                    <textarea id="hallOfFameEntryDescription" rows="3" placeholder="e.g. Won the March Randomizer event, going undefeated across 6 rounds." class="input-field border-2 w-full font-normal normal-case"></textarea>
+                </div>
+                <div>
+                    <label class="block text-[10px] font-black uppercase text-gray-400 tracking-widest mb-1">Photo (optional)</label>
+                    <input type="file" id="hallOfFameEntryImageFile" accept="image/*" class="input-field border-2 w-full">
+                    <div id="hallOfFameEntryCurrentImage"></div>
+                </div>
+                <button onclick="saveHallOfFameEntry()" id="hallOfFameEntrySaveBtn" class="w-full btn-red py-4 rounded font-black uppercase tracking-widest shadow-lg">Save</button>
             </div>
         </div>
     </div>
