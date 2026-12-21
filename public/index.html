@@ -1173,7 +1173,7 @@
 
             <div id="historyMainContent" class="hidden space-y-6">
                 <!-- Search Inputs only -->
-                <div class="grid md:grid-cols-3 gap-4 bg-white p-6 rounded shadow border">
+                <div class="grid md:grid-cols-4 gap-4 bg-white p-6 rounded shadow border">
                     <input type="text" id="historySearchPlayer" oninput="filterHistory()" placeholder="Search Player Name..." class="border-2 p-2 rounded w-full">
                     <input type="date" id="historySearchDate" onchange="filterHistory()" class="border-2 p-2 rounded w-full">
                     <!-- Seasons: defaults to "All Seasons" so existing behaviour
@@ -1181,6 +1181,21 @@
                          change for anyone who never touches this - see
                          renderHistorySeasonFilterOptions()/filterHistory(). -->
                     <select id="historySearchSeason" onchange="filterHistory()" class="border-2 p-2 rounded w-full font-bold"></select>
+                    <!-- Women's Rankings (item #1): a mixed-session match and a
+                         Female Only match are tracked as two completely separate
+                         rating pools (see isBoardVisible()/toPlayerView() and the
+                         `is_female_only` schema comment), but this page used to
+                         list both side by side with no indication which was
+                         which - easy to misread a recent Female Only game as
+                         proof that someone's MIXED last-match-date/rating should
+                         have moved. This filter plus the badge rendered per-row
+                         in filterHistory() below makes that split visible here
+                         too. -->
+                    <select id="historySearchBoard" onchange="filterHistory()" class="border-2 p-2 rounded w-full font-bold">
+                        <option value="">All Matches</option>
+                        <option value="mixed">Mixed Only</option>
+                        <option value="female">Women's Rankings Only</option>
+                    </select>
                 </div>
 
                 <!-- Table is now outside and will be full width -->
@@ -7531,14 +7546,18 @@
             const ps = document.getElementById('historySearchPlayer').value.toLowerCase();
             const ds = document.getElementById('historySearchDate').value;
             const seasonId = document.getElementById('historySearchSeason').value;
-            const filtered = globalData.history.filter(m => (!ps || [m.w1, m.w2, m.l1, m.l2].some(p => p.toLowerCase().includes(ps))) && (!ds || m.date === ds) && (!seasonId || m.seasonId === seasonId));
+            const board = document.getElementById('historySearchBoard') ? document.getElementById('historySearchBoard').value : '';
+            const filtered = globalData.history.filter(m => (!ps || [m.w1, m.w2, m.l1, m.l2].some(p => p.toLowerCase().includes(ps))) && (!ds || m.date === ds) && (!seasonId || m.seasonId === seasonId) && (!board || (board === 'female' ? m.isFemaleOnly : !m.isFemaleOnly)));
 
             // Helper to determine color based on +/-
             const getPointColor = (val) => (val && val.toString().includes('-')) ? '#e11d48' : '#16a34a';
 
             document.getElementById('historyBody').innerHTML = filtered.map(m => `
                 <tr class="hover:bg-gray-50 transition border-b">
-                    <td class="p-2 md:p-4 font-bold text-gray-400 text-[10px] md:text-sm border-r">${m.date}</td>
+                    <td class="p-2 md:p-4 font-bold text-gray-400 text-[10px] md:text-sm border-r">
+                        ${m.date}
+                        ${m.isFemaleOnly ? `<div class="mt-1 inline-block bg-purple-100 text-purple-700 text-[8px] md:text-[9px] font-black uppercase tracking-wide px-1.5 py-0.5 rounded">♀ Women's Rankings</div>` : `<div class="mt-1 inline-block bg-gray-100 text-gray-500 text-[8px] md:text-[9px] font-black uppercase tracking-wide px-1.5 py-0.5 rounded">Mixed</div>`}
+                    </td>
                     <td class="p-2 md:p-4">
                         <div class="text-[10px] md:text-sm font-black text-rose-600 uppercase leading-tight">
                             ${nameLinkHtml(m.w1)} <span style="color: ${getPointColor(m.c1)} !important;" class="text-[9px]">(${m.c1})</span>
