@@ -3154,6 +3154,45 @@
             }
         }
 
+        // Supabase/PostgREST caps an unbounded select() at the project's row
+        // limit (1000 rows by default - see the comment on the `signups`
+        // query below, which first identified this exact bug class for an
+        // ascending fetch with no limit). `matches` is the other table in
+        // this app that only ever grows, and it has now passed that cap too -
+        // with no pagination, that silently truncates it every time:
+        //   - fetched newest-first (below), it silently drops the *oldest*
+        //     matches from globalData/the Match History page once the table
+        //     passes the cap - same low-stakes direction the signups fix
+        //     already chose, just not actually paginated until now.
+        //   - fetched oldest-first for a chronological replay (see
+        //     recalculateAllEloFromScratch()), it instead silently drops the
+        //     *newest* matches past the cap - meaning any admin editing or
+        //     deleting ANY match, or clicking "Recalculate All ELOs", was
+        //     silently wiping every player's most recent rating/wins/losses/
+        //     total_games/last_match_date progress back to whatever the
+        //     cap's cutoff date happened to be, with no error anywhere - this
+        //     is what caused rating/last-match-date drift for a specific
+        //     handful of active players to go unnoticed until someone
+        //     compared their actual match history against their stored last
+        //     match date.
+        // Pages all the way through instead, so neither direction's
+        // truncation can happen again regardless of how large `matches`
+        // grows. `buildQuery` is a no-arg factory (rather than a single
+        // query object) since a page's `.range()` call needs a fresh,
+        // unexecuted query builder each time around the loop.
+        async function fetchAllMatches(buildQuery, pageSize = 1000) {
+            const rows = [];
+            let from = 0;
+            while (true) {
+                const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+                if (error) return { data: null, error };
+                rows.push(...(data || []));
+                if (!data || data.length < pageSize) break;
+                from += pageSize;
+            }
+            return { data: rows, error: null };
+        }
+
         async function fetchAllDataFromSupabase() {
             await expireStalePendingReservations();
             const [
@@ -3178,7 +3217,7 @@
                 galleryPhotosRes
             ] = await Promise.all([
                 supabaseClient.from('players').select('*').order('name', { ascending: true }),
-                supabaseClient.from('matches').select('*').order('match_date', { ascending: false }).order('created_at', { ascending: false }),
+                fetchAllMatches(() => supabaseClient.from('matches').select('*').order('match_date', { ascending: false }).order('created_at', { ascending: false })),
                 supabaseClient.from('events').select('*').order('event_date', { ascending: true }),
                 // Newest-first (not chronological - mapGlobalData() re-sorts that in
                 // after filtering, see activeSignups below). This table only ever
@@ -3469,12 +3508,13 @@
 				? (seasonRows.find(s => !s.ended_at) || [...seasonRows].sort((a, b) => new Date(b.started_at) - new Date(a.started_at))[0] || {}).id || null
 				: null;
 
-			let matchesQuery = supabaseClient.from('matches').select('*').order('match_date', { ascending: true }).order('created_at', { ascending: true });
-			if (activeSeasonId) matchesQuery = matchesQuery.eq('season_id', activeSeasonId);
-
 			const [{ data: players, error: playersError }, { data: matches, error: matchesError }, { data: users, error: usersError }] = await Promise.all([
 				supabaseClient.from('players').select('*').order('name', { ascending: true }),
-				matchesQuery,
+				fetchAllMatches(() => {
+					let q = supabaseClient.from('matches').select('*').order('match_date', { ascending: true }).order('created_at', { ascending: true });
+					if (activeSeasonId) q = q.eq('season_id', activeSeasonId);
+					return q;
+				}),
 				supabaseClient.from('users').select('first_name, surname, starting_elo')
 			]);
 			if (playersError) throw new Error(playersError.message);
