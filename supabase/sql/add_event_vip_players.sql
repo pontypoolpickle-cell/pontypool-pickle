@@ -1,0 +1,22 @@
+-- ============================================================================
+-- EVENT VIP FAST-TRACK SIGN UP
+-- ============================================================================
+-- Run this once in the Supabase SQL Editor if it hasn't been run already.
+-- Safe to re-run ("add column if not exists").
+--
+-- Lets an admin pick one or more players, from the Create/Edit Event form, who
+-- can sign up for that event the moment it's created - bypassing both the
+-- "Member Access Opens On" and "Non-Member Access Opens On" dates (see
+-- member_open_date/public_open_date above). Intended for e.g. the reigning
+-- champion(s) of a tournament getting first refusal on defending their title
+-- at the next one, ahead of the normal member/non-member signup windows.
+--
+-- Stored as a JSON array of player names (e.g. '["Jane Doe", "John Smith"]'),
+-- the same way randomizer_session.players is - these are the exact names
+-- selected from `globalData.names` in the Create/Edit Event form, matched
+-- case/whitespace-insensitively against the signed-in user's name (see
+-- normalizeName() in index.html) when deciding whether to let them skip the
+-- signup-date gate (see openCalendarEventModal()). A VIP still can't sign up
+-- for a Cancelled/past/full event, or one their age/gender doesn't qualify
+-- for - this only ever skips the member/non-member open-date check.
+alter table events add column if not exists vip_players jsonb not null default '[]'::jsonb;

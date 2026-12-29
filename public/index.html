@@ -1684,6 +1684,13 @@
         alter table events add column if not exists is_special_event boolean default false;
         alter table events add column if not exists special_event_info_url text;
 
+        -- VIP fast-track sign up - see supabase/sql/add_event_vip_players.sql for
+        -- the full explanation. JSON array of player names (same shape as
+        -- randomizer_session.players) who can sign up for this event the moment
+        -- it's created, skipping member_open_date/public_open_date entirely - see
+        -- openCalendarEventModal() in this file.
+        alter table events add column if not exists vip_players jsonb not null default '[]'::jsonb;
+
         -- One-time setup for uploading special event info PDFs directly from the
         -- Admin panel (Supabase Dashboard -> Storage -> New bucket):
         --   Name: event-documents
@@ -2886,7 +2893,8 @@
 					!!e.all_ages,
 					!!e.is_special_event,
 					e.special_event_info_url || '',
-					!!e.is_randomizer
+					!!e.is_randomizer,
+					Array.isArray(e.vip_players) ? e.vip_players : []
 					]),
                 signups: activeSignups.map(s => [
                     s.event_id,
@@ -4941,7 +4949,8 @@
 				all_ages: !!data.allAges,
 				is_randomizer: !!data.isRandomizer,
 				is_special_event: !!data.isSpecialEvent,
-				special_event_info_url: data.isSpecialEvent ? (data.specialEventInfoUrl || null) : null
+				special_event_info_url: data.isSpecialEvent ? (data.specialEventInfoUrl || null) : null,
+				vip_players: Array.isArray(data.vipPlayers) ? data.vipPlayers : []
             });
             if (error) throw new Error(error.message);
             return refreshAllData();
@@ -4964,7 +4973,8 @@
 				all_ages: !!data.allAges,
 				is_randomizer: !!data.isRandomizer,
 				is_special_event: !!data.isSpecialEvent,
-				special_event_info_url: data.isSpecialEvent ? (data.specialEventInfoUrl || null) : null
+				special_event_info_url: data.isSpecialEvent ? (data.specialEventInfoUrl || null) : null,
+				vip_players: Array.isArray(data.vipPlayers) ? data.vipPlayers : []
 			}).eq('id', eventId);
 			if (error) throw new Error(error.message);
 
@@ -10696,6 +10706,7 @@
 				document.getElementById('evtMemberPrice').value = event[11] ?? "";
 				document.getElementById('evtNonMemberPrice').value = event[12] ?? "";
 				document.getElementById('evtPriceFields').style.display = 'grid';
+				renderEventVipCheckboxes(Array.isArray(event[20]) ? event[20] : []);
 			} else {
 				if (heading) heading.innerText = "Create New Event";
 				if (submitBtn) submitBtn.innerText = "Create Event";
@@ -10719,7 +10730,40 @@
 				document.getElementById('evtMemberPrice').value = "";
 				document.getElementById('evtNonMemberPrice').value = "";
 				document.getElementById('evtPriceFields').style.display = 'grid';
+				renderEventVipCheckboxes([]);
 			}
+		}
+
+		// VIP fast-track sign up (see supabase/sql/add_event_vip_players.sql) -
+		// same search box + checkbox grid pattern as the Ladders/Randomizer
+		// player pickers (renderLadderCheckboxes()/renderRandomizerPage()), just
+		// built once when the Create/Edit Event modal opens rather than kept in
+		// sync across background re-renders, since this modal isn't re-rendered
+		// while it's open.
+		function renderEventVipCheckboxes(selectedNames) {
+			const container = document.getElementById('evtVipCheckboxes');
+			const searchInput = document.getElementById('evtVipSearch');
+			if (searchInput) searchInput.value = "";
+			if (!container) return;
+			const selected = new Set((selectedNames || []).map(normalizeName));
+			if (!globalData.names || !globalData.names.length) {
+				container.innerHTML = `<p class="text-[10px] font-bold text-gray-400 italic" style="grid-column: 1 / -1;">No players yet - they'll appear here once registered.</p>`;
+				return;
+			}
+			container.innerHTML = globalData.names.map(n => `
+				<label class="flex items-center space-x-3 p-3 bg-white rounded border cursor-pointer hover:bg-amber-50 transition">
+					<input type="checkbox" value="${n}" class="evt-vip-check w-5 h-5 accent-amber-500" ${selected.has(normalizeName(n)) ? 'checked' : ''}>
+					<span class="font-bold text-xs uppercase">${n}</span>
+				</label>
+			`).join('');
+		}
+
+		function filterEventVipNames() {
+			const search = document.getElementById('evtVipSearch').value.toLowerCase();
+			document.querySelectorAll('.evt-vip-check').forEach(cb => {
+				const label = cb.closest('label');
+				if (label) label.style.display = cb.value.toLowerCase().includes(search) ? '' : 'none';
+			});
 		}
 
         function toggleNewcomersOnlyFields() {
@@ -10785,6 +10829,7 @@
 				specialEventInfoUrl: document.getElementById('evtSpecialEventUrl').value.trim(),
 				memberPrice: document.getElementById('evtMemberPrice').value,
 				nonMemberPrice: document.getElementById('evtNonMemberPrice').value,
+				vipPlayers: Array.from(document.querySelectorAll('.evt-vip-check:checked')).map(cb => cb.value),
 			};
 
 			if (!data.title || !data.date || !data.location || !data.max || !data.memberDate || !data.publicDate) {
@@ -12722,6 +12767,16 @@
             const memOpenDate = event[5] ? new Date(event[5] + 'T00:00:00') : null;
             const pubOpenDate = event[6] ? new Date(event[6] + 'T00:00:00') : null;
 
+            // VIP fast-track sign up (see supabase/sql/add_event_vip_players.sql)
+            // - lets specific players (e.g. a tournament's reigning champion,
+            // defending their title) skip the member/non-member open-date gate
+            // below entirely, signing up the moment the event is created. It
+            // never skips the Cancelled/age-restriction/past/full checks above
+            // this, or below here (isFull is still checked before isAdmin/isVip,
+            // so a VIP still can't jump straight past a genuinely full event).
+            const vipPlayers = Array.isArray(event[20]) ? event[20] : [];
+            const isVip = !!currentUser && vipPlayers.some(n => normalizeName(n) === normalizeName(fullName));
+
             // Admins have no signup-window restrictions — the member/non-member
             // open dates below only ever apply to Members and Non-Members.
             if (status === "Cancelled") {
@@ -12744,6 +12799,8 @@
                 accessStatus = "reserve-open"; statusMsg = "Event Full — Join Reserve List";
             } else if (isAdmin) {
                 accessStatus = "open"; statusMsg = "Open for Signups";
+            } else if (isVip) {
+                accessStatus = "open"; statusMsg = "VIP Access — Sign Up Now 🌟";
             } else if (isMember && memOpenDate && today >= memOpenDate) {
                 accessStatus = "open"; statusMsg = "Member Access Open ⭐";
             } else if (currentUser && currentUser.role === "Non-Member" && pubOpenDate && today >= pubOpenDate) {
@@ -12767,6 +12824,8 @@
                         <div class="flex flex-wrap gap-2 mb-2">
                             ${event[17] ? `<span class="bg-amber-500 text-white px-2 py-0.5 rounded text-[9px] font-black uppercase">🏆 Special Event</span>` : ''}
                             ${event[19] ? `<span style="background-color:#0d9488 !important; color:#ffffff !important;" class="px-2 py-0.5 rounded text-[9px] font-black uppercase">🎲 The Randomizer</span>` : ''}
+                            ${isVip ? `<span style="background-color:#c9a227 !important; color:#1a1400 !important;" class="px-2 py-0.5 rounded text-[9px] font-black uppercase">🌟 VIP Priority Access</span>` : ''}
+                            ${isAdmin && vipPlayers.length > 0 ? `<span class="bg-gray-700 text-white px-2 py-0.5 rounded text-[9px] font-black uppercase">🌟 ${vipPlayers.length} VIP${vipPlayers.length === 1 ? '' : 's'} Invited</span>` : ''}
                             ${under18Only ? `<span class="bg-blue-500 text-white px-2 py-0.5 rounded text-[9px] font-black uppercase">👦 Junior</span>` : ''}
 							${allAges ? `<span class="bg-indigo-500 text-white px-2 py-0.5 rounded text-[9px] font-black uppercase">👨‍👧 All Ages</span>` : ''}
 							${femaleOnly ? `<span class="bg-purple-500 text-white px-2 py-0.5 rounded text-[9px] font-black uppercase">♀️ Women Only</span>` : ''}
@@ -15266,6 +15325,13 @@
                 
                 <label class="block text-[10px] font-black text-rose-600 uppercase tracking-widest mt-2">Non-Member Access Opens On:</label>
                 <input type="date" id="evtPublicDate" class="input-field border-2">
+
+                <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 mt-2 space-y-2">
+                    <label class="block text-[10px] font-black uppercase text-amber-700 tracking-widest">🌟 VIP Fast-Track Sign Up (optional)</label>
+                    <p class="text-[9px] font-bold text-amber-600 normal-case">Players picked here can sign up for this event the moment it's created - bypassing the Member/Non-Member access dates above. Use this to give e.g. the reigning champion(s) priority to defend their title.</p>
+                    <input type="text" id="evtVipSearch" oninput="filterEventVipNames()" placeholder="Search player..." class="input-field border-2">
+                    <div id="evtVipCheckboxes" class="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto"></div>
+                </div>
 
                 <label class="block text-[10px] font-black text-rose-600 uppercase tracking-widest mt-2">Duration (Hours):</label>
                 <input type="number" id="evtDuration" placeholder="e.g. 2" step="0.5" min="0.5" class="input-field border-2">
