@@ -9461,16 +9461,20 @@
                     </div>
                 </div>` : '';
 
-            // Seasons: "Past Seasons" breakdown - this player's win/loss
-            // record for each ENDED season (see startNewSeason()), so the
-            // history an admin archived away is still genuinely useful to
-            // look back on, not just technically "kept". Combines mixed and
-            // female-only games into one tally per season (the live stats
-            // above already split those two boards out individually -
-            // keeping this summary simple avoids doubling its length).
+            // Seasons: "Past Seasons" breakdown - this player's full record
+            // for each ENDED season (see startNewSeason()), so the history an
+            // admin archived away is still genuinely useful to compare
+            // yourself against, not just technically "kept". Combines mixed
+            // and female-only games into one tally per season (the live
+            // stats above already split those two boards out individually -
+            // keeping this summary combined avoids doubling its length).
             // Computed live from globalData.history/globalData.seasons on
             // every profile open rather than stored anywhere, since the raw
-            // match data never changes once a season ends.
+            // match data never changes once a season ends. Each season is a
+            // collapsed row by default (click to expand the detailed
+            // breakdown) so this doesn't turn into a wall of text once a few
+            // seasons have gone by.
+            const canSeeSeasonRatings = !!(currentUser && (currentUser.role === 'Member' || currentUser.role === 'Admin'));
             const pastSeasonsHtml = (() => {
                 const endedSeasons = (globalData.seasons || []).filter(s => s.endedAt);
                 if (!endedSeasons.length) return '';
@@ -9481,31 +9485,113 @@
                     const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
                     return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
                 };
-                const rows = endedSeasons.map(season => {
-                    let wins = 0, losses = 0;
-                    (globalData.history || []).forEach(m => {
-                        if (m.seasonId !== season.id) return;
+
+                // Full per-season totals for this player - win %, best
+                // partner, nemesis, top victim, and net rating change.
+                // Deliberately separate from computeProfileStats() above:
+                // that function caps recentForm/matchLog (5/20 entries) for
+                // the LIVE current-season widgets, but a past season's
+                // summary needs true, uncapped totals across every game it
+                // contains, however many that is.
+                const summariseSeason = (seasonHistory) => {
+                    let wins = 0, losses = 0, pointChange = 0;
+                    let partners = {}, nemeses = {}, victims = {};
+                    seasonHistory.forEach(m => {
                         const mw1 = m.w1.toLowerCase().replace(/\s+/g, '');
                         const mw2 = m.w2.toLowerCase().replace(/\s+/g, '');
                         const ml1 = m.l1.toLowerCase().replace(/\s+/g, '');
                         const ml2 = m.l2.toLowerCase().replace(/\s+/g, '');
-                        if (mw1 === pKey || mw2 === pKey) wins++;
-                        else if (ml1 === pKey || ml2 === pKey) losses++;
+                        const isWinner = mw1 === pKey || mw2 === pKey;
+                        const isLoser = ml1 === pKey || ml2 === pKey;
+                        if (!isWinner && !isLoser) return;
+
+                        if (mw1 === pKey) pointChange += Number(m.c1 || 0);
+                        else if (mw2 === pKey) pointChange += Number(m.c2 || 0);
+                        else if (ml1 === pKey) pointChange += Number(m.c3 || 0);
+                        else pointChange += Number(m.c4 || 0);
+
+                        if (isWinner) {
+                            wins++;
+                            const partner = mw1 === pKey ? m.w2 : m.w1;
+                            if (partner !== 'Singles') partners[partner] = (partners[partner] || 0) + 1;
+                            [m.l1, m.l2].forEach(opp => { if (opp !== 'Singles') victims[opp] = (victims[opp] || 0) + 1; });
+                        } else {
+                            losses++;
+                            [m.w1, m.w2].forEach(opp => { if (opp !== 'Singles') nemeses[opp] = (nemeses[opp] || 0) + 1; });
+                        }
                     });
-                    return { season, wins, losses, total: wins + losses };
+                    const getTop = (obj) => Object.keys(obj).length ? Object.keys(obj).reduce((a, b) => obj[a] > obj[b] ? a : b) : null;
+                    const total = wins + losses;
+                    return {
+                        wins, losses, total,
+                        winPct: total > 0 ? Math.round((wins / total) * 100) : 0,
+                        pointChange,
+                        // Every season (including the first) starts with
+                        // everyone reset to SEASON_RESET_ELO (see
+                        // startNewSeason()), so this is exact for anyone who
+                        // carried over from a previous season. The one case
+                        // it slightly misses is a player who joined partway
+                        // through the season instead, who'd actually have
+                        // started at their own starting_elo - a reasonable
+                        // approximation for a "how did I do" summary, and
+                        // pointChange above is exact either way.
+                        approxFinalRating: SEASON_RESET_ELO + pointChange,
+                        bestPartner: getTop(partners),
+                        nemesis: getTop(nemeses),
+                        topVictim: getTop(victims)
+                    };
+                };
+
+                const rows = endedSeasons.map(season => {
+                    const seasonHistory = (globalData.history || []).filter(m => m.seasonId === season.id);
+                    return { season, ...summariseSeason(seasonHistory) };
                 }).filter(r => r.total > 0);
                 if (!rows.length) return '';
+
                 return `
                 <div class="space-y-3">
                     <h4 class="font-black italic uppercase border-b-2 border-gray-100 pb-1 text-xs text-gray-400">&#128197; Past Seasons</h4>
                     <div class="space-y-2">
                         ${rows.map(r => `
-                            <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-gray-50 border border-gray-100">
-                                <div class="min-w-0">
-                                    <p class="text-xs font-black uppercase truncate">${escapeHtml(r.season.name)}</p>
-                                    <p class="text-[9px] font-bold text-gray-400 uppercase">${formatSeasonDate(r.season.startedAt)} &ndash; ${formatSeasonDate(r.season.endedAt)}</p>
+                            <div class="rounded-xl bg-gray-50 border border-gray-100 overflow-hidden">
+                                <button type="button" onclick="this.nextElementSibling.classList.toggle('hidden'); this.querySelector('.past-season-chevron').classList.toggle('rotate-180');" class="w-full flex items-center justify-between gap-2 p-3 text-left" style="background:none;border:none;">
+                                    <div class="min-w-0">
+                                        <p class="text-xs font-black uppercase truncate">${escapeHtml(r.season.name)}</p>
+                                        <p class="text-[9px] font-bold text-gray-400 uppercase">${formatSeasonDate(r.season.startedAt)} &ndash; ${formatSeasonDate(r.season.endedAt)}</p>
+                                    </div>
+                                    <div class="flex items-center gap-2 flex-shrink-0">
+                                        <p class="font-black text-sm text-right">${r.wins}W - ${r.losses}L <span class="text-gray-400 font-bold text-[10px] block">${r.total} games &bull; ${r.winPct}% win</span></p>
+                                        <span class="past-season-chevron text-gray-300 transition-transform">&#9662;</span>
+                                    </div>
+                                </button>
+                                <div class="hidden px-3 pb-3 space-y-2 border-t border-gray-200 pt-3">
+                                    ${canSeeSeasonRatings ? `
+                                    <div class="grid grid-cols-2 gap-2">
+                                        <div class="p-2 rounded-lg bg-white border border-gray-100">
+                                            <p class="text-[8px] font-black text-gray-400 uppercase leading-none">Rating Change</p>
+                                            <p class="font-black text-sm ${r.pointChange > 0 ? 'text-green-600' : r.pointChange < 0 ? 'text-rose-600' : 'text-gray-600'}">${r.pointChange > 0 ? '+' : ''}${r.pointChange} pts</p>
+                                        </div>
+                                        <div class="p-2 rounded-lg bg-white border border-gray-100">
+                                            <p class="text-[8px] font-black text-gray-400 uppercase leading-none">End of Season Rating*</p>
+                                            <p class="font-black text-sm">${r.approxFinalRating}</p>
+                                        </div>
+                                    </div>` : ''}
+                                    <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
+                                        <div class="p-2 rounded-lg bg-white border border-gray-100 flex items-center gap-2">
+                                            <span class="text-base">&#129309;</span>
+                                            <div class="overflow-hidden text-left"><p class="text-[8px] font-black text-gray-400 uppercase leading-none">Best Partner</p><p class="font-bold text-black text-xs truncate">${r.bestPartner ? nameLinkHtml(r.bestPartner) : 'N/A'}</p></div>
+                                        </div>
+                                        <div class="p-2 rounded-lg bg-white border border-gray-100 flex items-center gap-2">
+                                            <span class="text-base">&#128128;</span>
+                                            <div class="overflow-hidden text-left"><p class="text-[8px] font-black text-gray-400 uppercase leading-none">Nemesis</p><p class="font-bold text-black text-xs truncate">${r.nemesis ? nameLinkHtml(r.nemesis) : 'N/A'}</p></div>
+                                        </div>
+                                        <div class="p-2 rounded-lg bg-white border border-gray-100 flex items-center gap-2">
+                                            <span class="text-base">&#127919;</span>
+                                            <div class="overflow-hidden text-left"><p class="text-[8px] font-black text-gray-400 uppercase leading-none">Top Victim</p><p class="font-bold text-black text-xs truncate">${r.topVictim ? nameLinkHtml(r.topVictim) : 'N/A'}</p></div>
+                                        </div>
+                                    </div>
+                                    ${canSeeSeasonRatings ? `<p class="text-[8px] text-gray-400 italic">*Estimated from this season's rating changes - assumes you started the season at ${SEASON_RESET_ELO} like everyone who'd already played before, which is true unless you joined partway through.</p>` : ''}
                                 </div>
-                                <p class="font-black text-sm flex-shrink-0 text-right">${r.wins}W - ${r.losses}L <span class="text-gray-400 font-bold text-[10px] block">${r.total} games</span></p>
                             </div>
                         `).join('')}
                     </div>
