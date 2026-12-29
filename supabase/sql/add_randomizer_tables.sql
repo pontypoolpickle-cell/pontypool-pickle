@@ -86,14 +86,23 @@ alter table randomizer_games disable row level security;
 -- written once, right when an admin ends the event (see
 -- finalizeRandomizerEvent()). Not displayed anywhere yet - this is laying
 -- the groundwork for a future "Hall of Fame" page, as requested.
+--
+-- "category"/"position"/"player_name" are deliberately NOT "not null" even
+-- though finalizeRandomizerEvent() always sets them: this same table is
+-- later reused by supabase/sql/add_hall_of_fame.sql for free-form
+-- "season_champion"/"manual" entries that never set "position" and don't
+-- always set "category"/"player_name" - a NOT NULL here (with no default)
+-- would make those inserts fail with
+-- 'null value in column "position" of relation "hall_of_fame" violates
+-- not-null constraint' once that migration is run on top of this one.
 create table if not exists hall_of_fame (
   id uuid primary key default gen_random_uuid(),
   event_id uuid references events(id),
   event_title text,
   event_date date,
-  category text not null, -- 'Male' or 'Female'
-  position integer not null, -- 1, 2 or 3
-  player_name text not null,
+  category text, -- 'Male' or 'Female'
+  position integer, -- 1, 2 or 3
+  player_name text,
   total_points integer not null default 0,
   wins integer not null default 0,
   created_at timestamptz not null default now()
