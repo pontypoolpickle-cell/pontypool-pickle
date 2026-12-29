@@ -2218,18 +2218,28 @@
         alter table randomizer_session disable row level security;
         alter table randomizer_games disable row level security;
 
+        -- hall_of_fame itself is created by the Hall of Fame schema comment
+        -- higher up this file - these are just the extra columns
+        -- finalizeRandomizerEvent() needs on top of it. Added with "add
+        -- column if not exists" (and no NOT NULL without a default)
+        -- instead of a fresh CREATE TABLE so this works no matter which of
+        -- the two hall_of_fame sections in this file runs first, and never
+        -- reintroduces the bug described in supabase/sql/add_hall_of_fame.sql
+        -- where "category"/"position"/"player_name" being NOT NULL here
+        -- broke the "season_champion"/"manual" entries that section adds,
+        -- which don't always set them.
         create table if not exists hall_of_fame (
-          id uuid primary key default gen_random_uuid(),
-          event_id uuid references events(id),
-          event_title text,
-          event_date date,
-          category text not null,
-          position integer not null,
-          player_name text not null,
-          total_points integer not null default 0,
-          wins integer not null default 0,
-          created_at timestamptz not null default now()
+          id uuid primary key default gen_random_uuid()
         );
+        alter table hall_of_fame add column if not exists event_id uuid references events(id);
+        alter table hall_of_fame add column if not exists event_title text;
+        alter table hall_of_fame add column if not exists event_date date;
+        alter table hall_of_fame add column if not exists category text;
+        alter table hall_of_fame add column if not exists position integer;
+        alter table hall_of_fame add column if not exists player_name text;
+        alter table hall_of_fame add column if not exists total_points integer not null default 0;
+        alter table hall_of_fame add column if not exists wins integer not null default 0;
+        alter table hall_of_fame add column if not exists created_at timestamptz not null default now();
         alter table hall_of_fame disable row level security;
 
         -- SEASONS (admin "Start New Season" action) - see
@@ -7532,16 +7542,25 @@
             const topFemale = withGender.filter(s => s.gender === 'Female').slice(0, 3);
 
             const eventRow = rs.session.eventId ? (globalData.events || []).find(e => e[0] === rs.session.eventId) : null;
+            const eventTitle = eventRow ? eventRow[1] : rs.session.name;
+            const medal = ['🥇 1st', '🥈 2nd', '🥉 3rd'];
 
             const buildHallRows = (list, category) => list.map((s, i) => ({
                 event_id: rs.session.eventId || null,
-                event_title: eventRow ? eventRow[1] : rs.session.name,
+                event_title: eventTitle,
                 event_date: eventRow ? eventRow[2] : todayStr(),
                 category,
                 position: i + 1,
                 player_name: s.name,
                 total_points: s.points,
-                wins: s.wins
+                wins: s.wins,
+                // `title`/`entry_type` are from the newer "season_champion"/
+                // "manual" Hall of Fame schema (see
+                // supabase/sql/add_hall_of_fame.sql) that this same table was
+                // later repurposed for - `title` is NOT NULL there with no
+                // default, so it must be set here too or this insert fails.
+                entry_type: 'manual',
+                title: `${eventTitle} - ${medal[i] || `${i + 1}th`} (${category})`
             }));
             const hallRows = [...buildHallRows(topMale, 'Male'), ...buildHallRows(topFemale, 'Female')];
 

@@ -48,6 +48,42 @@ alter table hall_of_fame add column if not exists player_name text;
 alter table hall_of_fame add column if not exists rating integer;
 alter table hall_of_fame add column if not exists title text;
 alter table hall_of_fame add column if not exists category text;
+
+-- If supabase/sql/add_randomizer_tables.sql was run before this file (the
+-- normal order, since the Randomizer predates this Hall of Fame feature),
+-- "category", "position" and "player_name" already exist on this table as
+-- its Randomizer-era, Randomizer-specific columns - NOT NULL with no
+-- default. "add column if not exists" above/below is then a no-op and
+-- those NOT NULL constraints survive untouched, but captureSeasonHallOfFame
+-- Champions()/addHallOfFameEntry() in public/index.html (the
+-- "season_champion"/"manual" entries this file is actually for) never set
+-- "position" at all, and only set "category"/"player_name" when the admin
+-- happened to fill them in - so inserting a season champion, or a manual
+-- entry with no category or no linked player, fails with e.g.
+-- 'null value in column "position" of relation "hall_of_fame" violates
+-- not-null constraint'. Make sure "position" exists (so this also works on
+-- an install that never ran the Randomizer migration) and relax all three
+-- to nullable either way - the Randomizer's own finalizeRandomizerEvent()
+-- always supplies real values for all three, so this takes nothing away
+-- from it.
+-- The rest of the Randomizer-era columns (see
+-- supabase/sql/add_randomizer_tables.sql), added here too so this
+-- migration is order-independent: if it's run before that one (e.g. a
+-- fresh install that adds Hall of Fame before ever touching the
+-- Randomizer), finalizeRandomizerEvent() would otherwise later fail with
+-- "column ... does not exist" the first time an admin ends a Randomizer
+-- event, since "create table if not exists hall_of_fame" in that file is a
+-- no-op once this one has already created the table.
+alter table hall_of_fame add column if not exists event_id uuid references events(id);
+alter table hall_of_fame add column if not exists event_title text;
+alter table hall_of_fame add column if not exists event_date date;
+alter table hall_of_fame add column if not exists position integer;
+alter table hall_of_fame add column if not exists total_points integer not null default 0;
+alter table hall_of_fame add column if not exists wins integer not null default 0;
+alter table hall_of_fame alter column category drop not null;
+alter table hall_of_fame alter column position drop not null;
+alter table hall_of_fame alter column player_name drop not null;
+
 alter table hall_of_fame add column if not exists description text;
 alter table hall_of_fame add column if not exists photo_url text;
 alter table hall_of_fame add column if not exists entry_date date not null default current_date;
