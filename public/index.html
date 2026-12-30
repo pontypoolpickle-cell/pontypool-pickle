@@ -4745,10 +4745,17 @@
                 const badgeHtml = isChampion
                     ? `<span class="inline-flex items-center gap-1.5 ${isWomens ? 'bg-purple-100 text-purple-700' : 'bg-indigo-100 text-indigo-700'} px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest">🏆 ${isWomens ? "Women's Rankings Champion" : 'Mixed Champion'}</span>`
                     : (e.category ? `<span class="inline-flex items-center gap-1.5 bg-rose-100 text-rose-700 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest">${escapeHtml(e.category)}</span>` : '');
+                // Item: photos were being forced into a short, full-width box on
+                // mobile (w-full h-40) - fine for a landscape shot, but a fairly
+                // wide/short box next to a typical tall portrait photo means
+                // object-cover has to zoom in hard and crops off the top and
+                // bottom. Putting the text on the left and a fixed, squarer photo
+                // box on the right - on every breakpoint, not just desktop - keeps
+                // the box's aspect ratio close enough to most uploaded photos that
+                // object-cover no longer has to crop nearly as aggressively.
                 return `
-                    <div class="card p-6 md:p-8 bg-white border-l-8 ${borderClass} shadow-xl flex flex-col md:flex-row gap-6 items-start">
-                        ${e.photoUrl ? `<img src="${e.photoUrl}" alt="${escapeHtml(e.title)}" loading="lazy" decoding="async" class="w-full md:w-40 h-40 object-cover rounded-xl flex-shrink-0 border border-gray-100">` : ''}
-                        <div class="flex-grow min-w-0 space-y-2">
+                    <div class="card p-6 md:p-8 bg-white border-l-8 ${borderClass} shadow-xl flex flex-row gap-4 sm:gap-6 items-start">
+                        <div class="flex-grow min-w-0 space-y-2 order-1">
                             <div class="flex flex-wrap items-center gap-2">
                                 ${badgeHtml}
                                 <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">${formatHallOfFameDate(e.entryDate)}</span>
@@ -4757,6 +4764,7 @@
                             ${e.playerName ? `<p class="text-sm font-bold text-gray-600">${nameLinkHtml(e.playerName)}${e.rating != null ? ` &bull; Rating ${e.rating}` : ''}</p>` : ''}
                             ${e.description ? `<p class="text-gray-600 font-medium">${escapeHtml(e.description)}</p>` : ''}
                         </div>
+                        ${e.photoUrl ? `<img src="${e.photoUrl}" alt="${escapeHtml(e.title)}" loading="lazy" decoding="async" class="order-2 w-24 h-24 sm:w-32 sm:h-32 md:w-40 md:h-40 object-cover rounded-xl flex-shrink-0 border border-gray-100">` : ''}
                     </div>
                 `;
             }).join('');
