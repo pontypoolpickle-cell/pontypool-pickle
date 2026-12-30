@@ -4275,7 +4275,7 @@
 				return sorted;
 			}
 
-			async function endLadderRound(sessionId) {
+			async function endLadderRound(sessionId, expectedRound) {
 				const session = await getLadderSessionRawById(sessionId);
 				if (!session) throw new Error('Ladder session not found.');
 
@@ -4292,6 +4292,35 @@
             // still matching what we just read AND status still being 'Active'. If
             // zero rows come back, someone else already ended this round in the
             // meantime, so bail out here instead of doing any of that work again.
+            //
+            // That guard alone wasn't quite enough, though: it only stops a
+            // *second* run of the SAME round from double-processing. It didn't
+            // stop this from happening - two admins tap "Confirm & End Round"
+            // for round 1 at the same moment; admin A's whole call (including the
+            // guard update AND the next-round games insert) finishes first; by
+            // the time admin B's call does its own getLadderSessionRawById()
+            // above, it now reads current_round already bumped to round 2. B
+            // never asked to end round 2 - their click was for round 1 - but
+            // with nothing recording which round they actually meant to end, B's
+            // call ploughs on using round 2's (just-created, unscored) data: if
+            // round 2 happens to be the session's last round, B's "is this the
+            // last round?" check reads current_round(2) >= total_rounds(2) as
+            // true and marks the WHOLE SESSION 'Finished' before round 2 has
+            // even been played - which is exactly "end round 1, and round 2
+            // never starts" (the session vanishes from the Active list client
+            // callers filter on). The caller now passes the round number it
+            // actually clicked "End Round" on (captured from its own
+            // last-rendered state); if that no longer matches what's live in the
+            // DB, someone else already moved this session on in the meantime, so
+            // bail out the same way the guard-miss case above does, instead of
+            // treating whatever round is now current as the one to finish.
+            if (expectedRound != null && Number(session.current_round) !== Number(expectedRound)) {
+                const alreadyFinished = session.status !== 'Active';
+                return alreadyFinished
+                    ? { finished: true, promotions: [], relegations: [], sessionId: session.id, state: null }
+                    : { finished: false, promotions: [], relegations: [], sessionId: session.id, state: await getLadderStateForSession(session.id) };
+            }
+
             const finished = Number(session.current_round) >= Number(session.total_rounds);
             const { data: guardRows, error: guardErr } = await supabaseClient
                 .from('ladder_session')
@@ -10612,7 +10641,11 @@
 			btn.disabled = true;
 			btn.innerText = "Processing...";
 
-			endLadderRound(current.session.id)
+			// Capture the round this client believes it's ending (from its own
+			// last-rendered state) so endLadderRound() can tell whether another
+			// admin's concurrent tap already moved the session on past it - see
+			// the comment in endLadderRound() for why that distinction matters.
+			endLadderRound(current.session.id, current.session.currentRound)
 				.then(res => {
 					showLadderRoundResult(res);
 					refreshAllData().catch(err => triggerError(err.message));
