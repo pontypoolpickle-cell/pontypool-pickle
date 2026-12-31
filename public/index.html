@@ -2741,6 +2741,19 @@
                 membership: row.membership || 'Non-Member',
                 registeredAt: registeredAt || null,
                 isHidden,
+                // The raw admin "Hide" toggle on its own, with the recent-
+                // activity check above left out - i.e. "would this player be
+                // eligible for the leaderboard at all if they'd played
+                // yesterday". Achievements like "Club Champion · #1 Rated"
+                // (see buildProfileView()) use this instead of isHidden, same
+                // as captureSeasonHallOfFameChampions() does for Hall of Fame
+                // eligibility - someone who's genuinely the highest-rated
+                // player in the club shouldn't lose that title just because
+                // they haven't played in the last 28 days; that's exactly
+                // what the "Hidden - Play a Match to Reappear" board status
+                // already communicates, without also stripping their
+                // achievement.
+                manuallyHidden: !!row.is_hidden,
                 // Women's Rankings - a separate rating pool from the mixed
                 // elo/wins/losses/total_games (see the schema comment near
                 // `alter table players add column ... female_elo` above).
@@ -9375,11 +9388,26 @@
             if (longestStreak >= 10) achievementBadges.push({ icon: '🔥🔥', label: 'Unstoppable · 10+ Win Streak' });
             else if (longestStreak >= 5) achievementBadges.push({ icon: '🔥', label: 'Hot Streak · 5+ Win Streak' });
 
-            if (skillRank === 1) achievementBadges.push({ icon: '🏆', label: 'Club Champion · #1 Rated' });
+            // Bug fix: this used to require skillRank === 1, i.e. #1 on the
+            // filtered, currently-VISIBLE leaderboard (see ratingSorted
+            // above) - so a genuinely top-rated player who simply hadn't
+            // played recently enough to still be shown on the board (see
+            // isBoardVisible()) lost this badge entirely, while whoever was
+            // #1 among only the currently-visible players wrongly picked it
+            // up instead, even with a lower rating. "Club Champion" is about
+            // who actually has the highest rating in the club, same
+            // eligibility captureSeasonHallOfFameChampions() already uses for
+            // the Hall of Fame (excluded only by an admin's manual hide, not
+            // by recent inactivity) - so it's computed the same way here,
+            // independently of skillRank/board visibility.
+            const trueTopRated = [...globalData.standings]
+                .filter(x => x.name !== "Singles" && !x.manuallyHidden)
+                .sort((a, b) => b.elo - a.elo)[0];
+            if (trueTopRated && trueTopRated.name === p.name) achievementBadges.push({ icon: '🏆', label: 'Club Champion · #1 Rated' });
 
             const monthlyChanges = computeRecentEloChanges(mixedHistory, 30);
             let topImprovedName = null, topImprovedChange = 0;
-            (globalData.standings || []).filter(x => x.name !== 'Singles' && !x.isHidden).forEach(x => {
+            (globalData.standings || []).filter(x => x.name !== 'Singles' && !x.manuallyHidden).forEach(x => {
                 const change = monthlyChanges.get(x.name) || 0;
                 if (change > topImprovedChange) { topImprovedChange = change; topImprovedName = x.name; }
             });
