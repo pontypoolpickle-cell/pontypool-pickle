@@ -2667,6 +2667,22 @@
         //     simply restarts from the new match date. Ratings are never
         //     reduced for inactivity; this only affects whether a player
         //     currently shows up on a board.
+        //   - "Start New Season" (see startNewSeason()) resets EVERY existing
+        //     player's total_games/last_match_date back to 0/null on BOTH
+        //     boards, so the zero-games rule above would otherwise hide the
+        //     entire club the instant a new season starts, even players who
+        //     were on the board a minute before - they just haven't had a
+        //     chance to play a game in the new season yet. That reset also
+        //     stamps rating_reset_at/female_rating_reset_at with the exact
+        //     moment the reset happened, so a reset-but-not-yet-played player
+        //     gets the same 28-day grace window counted from THAT timestamp
+        //     instead of from a (nonexistent) last match - they stay visible
+        //     until 28 days after the season started (or after an admin's
+        //     single-player "Reset Rating" action) with no games needed, then
+        //     drop out like anyone else who stops playing. A brand new
+        //     sign-up has no rating_reset_at at all (see the players insert
+        //     in updateUserStatus()), so it still falls through to "hidden
+        //     until first game" with zero grace period, exactly as before.
         // Visibility is now determined SEPARATELY per board (item #1): a
         // player only shows up on the Mixed board if they've recently played
         // a mixed-session match, and only shows up on the Women's Rankings
@@ -2676,12 +2692,23 @@
         // match shows up on the Mixed board only, not on Women's Rankings,
         // until she actually plays a female-only session. See isHidden/
         // femaleIsHidden below in toPlayerView(), each now computed purely
-        // from that board's own total_games/last_match_date.
+        // from that board's own total_games/last_match_date (and, for the
+        // zero-games/post-reset case, resetAt).
         const LEADERBOARD_ACTIVE_WINDOW_DAYS = 28;
 
-        function isBoardVisible(totalGames, lastMatchDate) {
+        function isBoardVisible(totalGames, lastMatchDate, resetAt) {
             const games = Number(totalGames || 0);
-            if (games === 0) return false;
+            if (games === 0) {
+                // Never played at all (and never reset either) - a genuinely
+                // untested sign-up, with no grace period.
+                if (!resetAt) return false;
+                // Reset (new season or an admin's single-player "Reset
+                // Rating") but no game played since - give it the same
+                // 28-day grace window a real match would, counted from the
+                // reset instead of from a match date.
+                const daysSinceReset = (serverNow().getTime() - new Date(resetAt).getTime()) / 86400000;
+                return daysSinceReset <= LEADERBOARD_ACTIVE_WINDOW_DAYS;
+            }
             if (!lastMatchDate) return true;
             const daysSinceLastMatch = (serverNow().getTime() - new Date(lastMatchDate).getTime()) / 86400000;
             return daysSinceLastMatch <= LEADERBOARD_ACTIVE_WINDOW_DAYS;
@@ -2696,8 +2723,8 @@
             // player visible on the Women's Rankings board (and vice versa).
             // `row.is_hidden` (a manual admin hide) still applies to both,
             // same as before.
-            const isHidden = !!row.is_hidden || !isBoardVisible(row.total_games, row.last_match_date);
-            const femaleIsHidden = !!row.is_hidden || !isBoardVisible(row.female_total_games, row.female_last_match_date);
+            const isHidden = !!row.is_hidden || !isBoardVisible(row.total_games, row.last_match_date, row.rating_reset_at);
+            const femaleIsHidden = !!row.is_hidden || !isBoardVisible(row.female_total_games, row.female_last_match_date, row.female_rating_reset_at);
 
             return {
                 name: row.name,
@@ -3129,7 +3156,7 @@
             { question: "Can I play against whoever I want?", answer: `<p>During our dedicated Ladder Sessions, unfortunately not. To keep things fair and competitive, the ladder system automatically pairs you with players of a similar or slightly higher skill level. This structure encourages consistent challenges on the court, helping you test your limits and steadily improve your game. It also ensures that everyone gets high-quality matches and that our court time is utilized as effectively as possible for the whole club.</p><p>However, we love social, relaxed play just as much as competitive matches! While our current focus is on the ladder league, we hope to host Open Sessions in the future where you can mix, match, and play against whoever you like just for fun, without the scores affecting your online club rating.</p>` },
             { question: "What if I'm simply not good enough to play?", answer: `<p>There is no such thing as "not good enough" at Pontypool Pickle—we've completely got you covered!</p><p>To help build your confidence, we use a ladder system. This ensures you are always paired with and playing against people of a similar skill level. Here is how it works:</p><p><strong>A Welcoming Start:</strong> Every new sign-up starts on the top court with a base score of 1800.</p><p><strong>Find Your Level:</strong> If that's higher than your current standard, don't worry - your first few results will naturally settle you onto the right court as you play, rather than leaving you stuck at the bottom with no way to prove yourself against stronger players.</p><p><strong>Find Your Groove:</strong> The more games you play, the more accurate your rating becomes. As you find your level, you'll move up or down the ladder to play on the courts that suit you!</p>` },
             { question: "How does the rating system work?", answer: `<p>We use a dynamic rating system based on the traditional Elo method (similar to how global DUPR ratings operate) to ensure you are always playing against people of a similar skill level.</p><p><strong>Your Starting Block:</strong> Every new account starts on the top court with a flat rating of 1800 - there's no self-assessment to fill in. If that's above your current level, your results will naturally settle you onto the right court as you play, rather than starting at the bottom with no way to work your way up.</p><p><strong>The Provisional Period:</strong> Your first 10 matches are "provisional." During this time, the system applies a boosted multiplier to your points so it can quickly find your natural level on the ladder.</p><p><strong>Every Point Counts:</strong> Once settled, your rating shifts after every match. Winning by a wide margin earns you more points than scraping a close 11-9 win. The same applies to losses.</p><p><strong>The Underdog Advantage:</strong> Beating a higher-rated player gives your ranking a massive boost! Flip side? If you lose to a heavily favoured, higher-ranked player, your score barely takes a hit.</p>` },
-            { question: "Why has my name disappeared from the leaderboard?", answer: `<p>Our leaderboard is designed to stay fresh and only show genuinely active players - so unlike some rating systems, we don't gradually "decay" or reduce anyone's points for taking a break.</p><p>Instead, once you've played your first match, you stay visible on the leaderboard for <strong>28 days</strong> after your most recent game. If you haven't played again within that window, your name is simply hidden (not deleted!) until you next play - at which point you'll reappear instantly with your rating exactly as it was, and the 28-day clock restarts from your new match date.</p><p>This keeps the standings clean and current for our regulars without ever penalising anyone's hard-earned rating just for taking time off.</p>` },
+            { question: "Why has my name disappeared from the leaderboard?", answer: `<p>Our leaderboard is designed to stay fresh and only show genuinely active players - so unlike some rating systems, we don't gradually "decay" or reduce anyone's points for taking a break.</p><p>Instead, once you've played your first match, you stay visible on the leaderboard for <strong>28 days</strong> after your most recent game. If you haven't played again within that window, your name is simply hidden (not deleted!) until you next play - at which point you'll reappear instantly with your rating exactly as it was, and the 28-day clock restarts from your new match date.</p><p>This keeps the standings clean and current for our regulars without ever penalising anyone's hard-earned rating just for taking time off.</p><p>The same 28-day window applies right after a new season starts (or after an admin resets your rating): everyone stays visible from the moment the season begins, and only drops off the board if they still haven't played a game in the new season after 28 days.</p>` },
             { question: "I just registered - why can't I see myself on the leaderboard?", answer: `<p>New accounts are hidden from the public rankings until you've played your first ranked game - this keeps the leaderboard accurate and uncluttered for active players rather than listing untested accounts.</p><p>Your account isn't affected in any other way, and your name will <strong>instantly appear</strong> the moment your first match is recorded - there's nothing you need to do to fix it, just get out on the courts!</p>` },
             { question: "How do the Women's Rankings work?", answer: `<p>Alongside our normal mixed rating, we run a completely separate <strong>Women's Rankings</strong> board for our female-only ladder sessions. Because playing against men tends to skew ratings downward for women (and vice versa), we wanted a fairer, standalone way to track progress against other female players specifically.</p><p>Every female player starts on the Women's Rankings at the same base score of <strong>1200</strong>, and it only ever changes when you play in a session flagged as Female Only - your rating from mixed sessions is completely unaffected, and playing mixed sessions never changes your Women's Ranking either. You can switch between the two boards using the toggle at the top of the Ratings page, and if you're a female player, your profile shows both ratings side by side.</p>` },
             { question: "Do you have a downloadable app?", answer: `<p>Not quite yet! The club is still in its foundation stages, but launching a dedicated mobile app is definitely an exciting milestone we are striving toward for the future.</p><p>In the meantime, our website is fully optimized for mobile devices. You can easily view our schedule, check player rankings, and secure your spot on the courts directly from your phone's web browser!</p>` }
