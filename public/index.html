@@ -9637,6 +9637,15 @@
                 const chronologicalSeasons = [...(globalData.seasons || [])].sort((a, b) => new Date(a.startedAt) - new Date(b.startedAt));
                 const firstSeasonEverId = chronologicalSeasons.length ? chronologicalSeasons[0].id : null;
 
+                // Per-season "Your Head-to-Head" (new addition): same viewer
+                // identity and "never against yourself" guard as the live
+                // headToHeadHtml card above, just scoped to one past season's
+                // matches instead of the active season's - see keyViewer usage
+                // in summariseSeason() below.
+                const keyViewer = (viewerName && normalizeName(viewerName) !== normalizeName(playerName))
+                    ? viewerName.toLowerCase().replace(/\s+/g, '')
+                    : null;
+
                 // Full per-season totals for this player - win %, best
                 // partner, nemesis, top victim, and net rating change.
                 // Deliberately separate from computeProfileStats() above:
@@ -9657,6 +9666,12 @@
                     let mixedPointChange = 0, mixedGames = 0;
                     let femalePointChange = 0, femaleGames = 0;
                     let partners = {}, nemeses = {}, victims = {};
+                    // New addition: "Your Head-to-Head" scoped to just this
+                    // past season, same counting rule as the live headToHeadHtml
+                    // card above (every match, mixed and female-only alike,
+                    // where the viewer and this profile's player were on
+                    // opposing teams).
+                    let h2hViewerWins = 0, h2hTargetWins = 0;
                     seasonHistory.forEach(m => {
                         const mw1 = m.w1.toLowerCase().replace(/\s+/g, '');
                         const mw2 = m.w2.toLowerCase().replace(/\s+/g, '');
@@ -9679,9 +9694,11 @@
                             const partner = mw1 === pKey ? m.w2 : m.w1;
                             if (partner !== 'Singles') partners[partner] = (partners[partner] || 0) + 1;
                             [m.l1, m.l2].forEach(opp => { if (opp !== 'Singles') victims[opp] = (victims[opp] || 0) + 1; });
+                            if (keyViewer && (ml1 === keyViewer || ml2 === keyViewer)) h2hTargetWins++;
                         } else {
                             losses++;
                             [m.w1, m.w2].forEach(opp => { if (opp !== 'Singles') nemeses[opp] = (nemeses[opp] || 0) + 1; });
+                            if (keyViewer && (mw1 === keyViewer || mw2 === keyViewer)) h2hViewerWins++;
                         }
                     });
                     const getTop = (obj) => Object.keys(obj).length ? Object.keys(obj).reduce((a, b) => obj[a] > obj[b] ? a : b) : null;
@@ -9716,7 +9733,11 @@
                         female: { games: femaleGames, pointChange: femalePointChange, finalElo: femaleStartElo + femalePointChange },
                         bestPartner: getTop(partners),
                         nemesis: getTop(nemeses),
-                        topVictim: getTop(victims)
+                        topVictim: getTop(victims),
+                        // null (rather than 0-0) when they never played each
+                        // other that season, so the row can hide the card
+                        // entirely instead of showing a meaningless "0 - 0".
+                        headToHead: (h2hViewerWins + h2hTargetWins) > 0 ? { viewerWins: h2hViewerWins, targetWins: h2hTargetWins } : null
                     };
                 };
 
@@ -9767,6 +9788,14 @@
                                             </div>
                                         </div>`).join('');
                                     })() : ''}
+                                    ${r.headToHead ? `
+                                    <div class="bg-black rounded-xl p-3 flex items-center justify-between gap-3" style="border: 2px solid var(--ponty-gold) !important;">
+                                        <div class="min-w-0">
+                                            <p class="text-[8px] font-black uppercase tracking-widest" style="color: var(--ponty-gold) !important;">Your Head-to-Head</p>
+                                            <p class="text-xs font-bold text-white truncate">You vs ${escapeHtml(p.name)}</p>
+                                        </div>
+                                        <p class="text-lg font-black text-white flex-shrink-0">${r.headToHead.viewerWins} - ${r.headToHead.targetWins}</p>
+                                    </div>` : ''}
                                     <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
                                         <div class="p-2 rounded-lg bg-white border border-gray-100 flex items-center gap-2">
                                             <span class="text-base">&#129309;</span>
